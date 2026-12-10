@@ -14,9 +14,11 @@
 
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -214,25 +216,63 @@ void single_threaded_matches_enhancers(const aic::Model& model, const std::strin
 
 // The enhancer runs on its own thread, and every stream submits from its own thread and polls for
 // the result.
+// Wakes a waiting thread from an SDK callback. Each instance must outlive every callback that was
+// registered with it.
+struct Signal
+{
+    std::mutex              mutex;
+    std::condition_variable condition;
+    int                     calls = 0;
+};
+
+void notify(void* user_data)
+{
+    auto* signal = static_cast<Signal*>(user_data);
+    {
+        std::lock_guard<std::mutex> lock(signal->mutex);
+        ++signal->calls;
+    }
+    signal->condition.notify_all();
+}
+
 void multi_threaded_matches_enhancers(const aic::Model& model, const std::string& license,
                                       const std::vector<float>& signal)
 {
+    // Declared before the enhancer, which calls a pending all-submitted callback when destroyed.
+    Signal              all_submitted;
+    bool                stopping = false;
+    std::vector<Signal> block_done(kNumStreams);
+
     auto enhancer = take(aicx::BatchEnhancer::create_cpu(model, kNumStreams, kMaxBlockMs, license),
                          "create_cpu");
     std::vector<aicx::BatchEnhancerStream>        streams;
     std::vector<aicx::BatchEnhancerStreamContext> contexts;
     create_streams(enhancer, streams, contexts);
 
-    std::atomic<bool> running(true);
+    // The runner sleeps until every active stream has queued a block, then processes the batch.
     std::atomic<bool> run_failed(false);
     std::thread       runner(
         [&]()
         {
-            while (running.load())
+            for (;;)
             {
+                std::unique_lock<std::mutex> lock(all_submitted.mutex);
+                all_submitted.calls = 0;
+                lock.unlock();
+                // The callback may already run inside this call. Without it, the runner falls
+                // back to running in a loop, so that the workers don't wait forever.
+                const bool registered = enhancer.register_all_submitted_callback(
+                                            notify, &all_submitted) == aic::ErrorCode::Success;
+                if (!registered)
+                    run_failed.store(true);
+                lock.lock();
+                all_submitted.condition.wait(
+                    lock, [&]() { return !registered || all_submitted.calls > 0 || stopping; });
+                if (stopping)
+                    return;
+                lock.unlock();
                 if (enhancer.run() != aic::ErrorCode::Success)
                     run_failed.store(true);
-                std::this_thread::yield();
             }
         });
 
@@ -244,28 +284,32 @@ void multi_threaded_matches_enhancers(const aic::Model& model, const std::string
         workers.emplace_back(
             [&, s]()
             {
+                // A finished stream that stays active would keep the all-submitted callback from
+                // being called, so the stream is destroyed when this thread ends.
+                aicx::BatchEnhancerStream stream = std::move(streams[s]);
+                Signal&                   done   = block_done[s];
                 try
                 {
                     for (size_t index = 0; index < kBlocks; ++index)
                     {
                         if (s == 1 && index == kResetBlock)
                             check(contexts[s].reset(), "Stream reset");
-                        auto             block = make_block(signal, s, index);
-                        std::atomic<int> completed(0);
-                        check(streams[s].submit(block.data(), block.size(), count_call, &completed),
-                              "submit");
-                        aic::ErrorCode err;
-                        while ((err = streams[s].receive(block.data(), block.size())) ==
-                               aic::ErrorCode::NotReady)
+                        auto block = make_block(signal, s, index);
                         {
-                            std::this_thread::yield();
+                            std::lock_guard<std::mutex> lock(done.mutex);
+                            done.calls = 0;
                         }
-                        check(err, "receive");
-                        // The callback may run on the runner thread after the result became
-                        // available, and the counter must outlive it.
-                        while (completed.load() == 0)
-                            std::this_thread::yield();
-                        require(completed.load() == 1, "Callback must be called exactly once");
+                        check(stream.submit(block.data(), block.size(), notify, &done), "submit");
+                        {
+                            std::unique_lock<std::mutex> lock(done.mutex);
+                            done.condition.wait(lock, [&]() { return done.calls > 0; });
+                        }
+                        check(stream.receive(block.data(), block.size()),
+                              "Receive after the block callback");
+                        {
+                            std::lock_guard<std::mutex> lock(done.mutex);
+                            require(done.calls == 1, "Callback must be called exactly once");
+                        }
                         outputs[s].push_back(block);
                     }
                 }
@@ -277,12 +321,16 @@ void multi_threaded_matches_enhancers(const aic::Model& model, const std::string
     }
     for (auto& worker : workers)
         worker.join();
-    running.store(false);
+    {
+        std::lock_guard<std::mutex> lock(all_submitted.mutex);
+        stopping = true;
+    }
+    all_submitted.condition.notify_all();
     runner.join();
 
     for (size_t s = 0; s < kNumStreams; ++s)
         require(errors[s].empty(), "Stream " + std::to_string(s) + " thread: " + errors[s]);
-    require(!run_failed.load(), "run failed on the runner thread");
+    require(!run_failed.load(), "run or register_all_submitted_callback failed on the runner");
 
     compare(model, license, signal, outputs, "Multi-threaded");
 }
