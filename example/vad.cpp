@@ -5,7 +5,7 @@
 //
 // To run enhancement and VAD together, pass the same input block to both objects, calling
 // Vad::process first so the VAD sees the unprocessed signal. See enhancement.cpp for the
-// Processor side.
+// Enhancer side.
 
 #include "aic.hpp"
 
@@ -132,7 +132,7 @@ int main(int argc, char** argv)
     std::cout << "VAD prediction delay: " << context.get_prediction_delay() << " samples\n";
 
     // All audio APIs are mono. The VAD reads the block without modifying it, so the same buffer
-    // can be handed to a Processor afterwards.
+    // can be handed to an Enhancer afterwards.
     auto audio = std::vector<float>(block_size, 0.0f);
 
     err = vad.process(audio.data(), audio.size());
@@ -151,8 +151,9 @@ int main(int argc, char** argv)
     // The model's direct output, without the SDK's post-processing.
     std::cout << "Raw VAD probability: " << context.get_raw_vad_probability() << "\n";
 
-    // Clears the buffers and drops the published prediction, so queries cannot return stale
-    // values from the previous stream. The VAD stays initialized.
+    // Clears the published prediction immediately, so queries cannot return stale values from the
+    // previous stream, and requests a reset of the VAD state before the next process call. The
+    // VAD stays initialized.
     if (context.reset() == aic::ErrorCode::Success)
     {
         std::cout << "VAD reset succeeded\n";

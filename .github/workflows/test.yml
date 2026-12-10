@@ -17,13 +17,15 @@ jobs:
     env:
       AIC_SDK_LICENSE: ${{ secrets.AIC_SDK_LICENSE }}
       # Model version required by this SDK release (aic_get_compatible_model_version).
-      AIC_MODEL_VERSION: v8
-      # Enhancement model driving the Processor example.
+      AIC_MODEL_VERSION: v9
+      # Enhancement model driving the Enhancer and BatchEnhancer examples.
       AIC_ENHANCEMENT_MODEL_ID: quail-vf-2.3-s-16khz
       # Dedicated VAD model driving the standalone Vad example.
       AIC_VAD_MODEL_ID: vad-ms-2.1-xxs-16khz
       # Dedicated analysis model driving the Collector / Analyzer example.
       AIC_ANALYSIS_MODEL_ID: tyto-1.2-l-16khz
+      # Dedicated handover model driving the experimental HandoverDetector example.
+      AIC_HANDOVER_MODEL_ID: handover-1.0-s-16khz
 
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +50,7 @@ jobs:
               "AIC_ENHANCEMENT_MODEL_ID",
               "AIC_VAD_MODEL_ID",
               "AIC_ANALYSIS_MODEL_ID",
+              "AIC_HANDOVER_MODEL_ID",
           ):
               model_id = os.environ[env_var]
               model = manifest["models"].get(model_id)
@@ -70,6 +73,7 @@ jobs:
               env_file.write(f"AIC_ENHANCEMENT_MODEL={paths['AIC_ENHANCEMENT_MODEL_ID']}\n")
               env_file.write(f"AIC_VAD_MODEL={paths['AIC_VAD_MODEL_ID']}\n")
               env_file.write(f"AIC_ANALYSIS_MODEL={paths['AIC_ANALYSIS_MODEL_ID']}\n")
+              env_file.write(f"AIC_HANDOVER_MODEL={paths['AIC_HANDOVER_MODEL_ID']}\n")
 
       - name: Configure Examples
         run: cmake -B build ./example
@@ -89,6 +93,14 @@ jobs:
         if: runner.os != 'Windows'
         run: ./build/aic-sdk-analyzer "$AIC_ANALYSIS_MODEL"
 
+      - name: Run Batch Enhancer Example (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ./build/aic-sdk-batch-enhancer "$AIC_ENHANCEMENT_MODEL"
+
+      - name: Run Handover Detector Example (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ./build/aic-sdk-handover-detector "$AIC_HANDOVER_MODEL"
+
       - name: Run Enhancement Example (Windows)
         if: runner.os == 'Windows'
         run: .\build\Debug\aic-sdk-enhancement.exe $env:AIC_ENHANCEMENT_MODEL
@@ -100,6 +112,14 @@ jobs:
       - name: Run Analyzer Example (Windows)
         if: runner.os == 'Windows'
         run: .\build\Debug\aic-sdk-analyzer.exe $env:AIC_ANALYSIS_MODEL
+
+      - name: Run Batch Enhancer Example (Windows)
+        if: runner.os == 'Windows'
+        run: .\build\Debug\aic-sdk-batch-enhancer.exe $env:AIC_ENHANCEMENT_MODEL
+
+      - name: Run Handover Detector Example (Windows)
+        if: runner.os == 'Windows'
+        run: .\build\Debug\aic-sdk-handover-detector.exe $env:AIC_HANDOVER_MODEL
 
       # The test project resolves and downloads its own model at configure time.
       - name: Configure Tests

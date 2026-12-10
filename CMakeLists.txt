@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(aic-sdk-cpp VERSION 0.26.0 LANGUAGES C CXX)
+project(aic-sdk-cpp VERSION 0.27.0 LANGUAGES C CXX)
 
 option(AIC_SDK_ALLOW_DOWNLOAD "Allow C SDK download at configure time" OFF)
 option(AIC_SDK_USE_STATIC "Link against static aic C SDK" ON)
@@ -163,7 +163,7 @@ if(WIN32 AND NOT AIC_SDK_USE_STATIC AND DEFINED AIC_IMPLIB)
 endif()
 
 # -------- C++ wrapper --------
-add_library(aic-sdk src/aic.cpp)
+add_library(aic-sdk src/aic.cpp src/aic_experimental.cpp)
 
 target_link_libraries(aic-sdk PUBLIC aic_c)
 target_include_directories(aic-sdk PUBLIC

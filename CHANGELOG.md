@@ -3,6 +3,91 @@
 All notable changes to this project are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## 0.27.0 - 2026-12-10
+
+### Breaking Changes
+
+#### Processor renamed to enhancer
+
+Following the C SDK, every type named "processor" is now named "enhancer", and `ProcessorConfig`
+is now `AudioConfig`. Methods and behavior are unchanged. The old names are no longer available.
+
+##### What changed
+
+| Before (0.26.0) | Now |
+| --- | --- |
+| `aic::Processor` | `aic::Enhancer` |
+| `aic::ProcessorContext` | `aic::EnhancerContext` |
+| `aic::ProcessorParameter` | `aic::EnhancerParameter` |
+| `aic::ProcessorConfig` | `aic::AudioConfig` |
+
+##### Before
+
+```cpp
+auto processor = aic::Processor::create(model, license_key).take();
+processor.initialize(sample_rate, block_size, false);
+
+auto context = processor.create_context().take();
+context.set_parameter(aic::ProcessorParameter::EnhancementLevel, 0.8f);
+
+processor.process(audio.data(), audio.size());
+```
+
+##### After
+
+```cpp
+auto enhancer = aic::Enhancer::create(model, license_key).take();
+enhancer.initialize(sample_rate, block_size, false);
+
+auto context = enhancer.create_context().take();
+context.set_parameter(aic::EnhancerParameter::EnhancementLevel, 0.8f);
+
+enhancer.process(audio.data(), audio.size());
+```
+
+#### New model file version
+
+This release requires model file version 9. Re-download your models so the SDK does not reject
+them with `ErrorCode::ModelVersionUnsupported`. See the
+[compatibility matrix](https://docs.ai-coustics.com/reference/sdk/compatibility-matrix).
+
+#### New error codes
+
+`aic::ErrorCode` has new values, so `switch` statements over it may need new cases.
+`ErrorCode::InvalidOperation` can also be returned by the stable API; the others are only returned
+by the experimental API:
+
+- `ErrorCode::InvalidOperation`
+- `ErrorCode::NotReady`
+- `ErrorCode::TooManyStreams`
+- `ErrorCode::BackendUnsupported`
+- `ErrorCode::DeviceUnavailable`
+- `ErrorCode::DeviceOutOfMemory`
+
+### New Features
+
+The following APIs are experimental. They are declared in the new header `aic_experimental.hpp`,
+live in the `aic::experimental` namespace, and may change or be removed.
+
+- `BatchEnhancer` and `BatchEnhancerStream` batch audio from multiple streams through a shared
+  enhancement model. `BatchEnhancer::create_cpu` runs the model on the CPU.
+  `BatchEnhancer::create_cuda` runs it on an NVIDIA GPU and is available on glibc-based Linux only;
+  elsewhere it returns `ErrorCode::BackendUnsupported`. The CUDA driver, cuBLAS and cuDNN are loaded
+  at runtime and need CUDA 13.0 or newer (driver R580+).
+- `HandoverDetector` predicts conversational turn handovers from streaming audio.
+
+### Improvements
+
+- Creating and destroying `EnhancerContext`, `EnergyVadContext` and `VadContext` is real-time safe,
+  so contexts can be created on audio processing threads, for example to read a VAD result right
+  after processing a block. Destroying the last context after its enhancer or VAD still frees
+  memory.
+
+### Bug Fixes
+
+- Fixed a race where `Analyzer::reset` could be missed if the paired collector was still handling a
+  previous reset.
+
 ## 0.26.0 - 2026-11-05
 
 ### Breaking Changes

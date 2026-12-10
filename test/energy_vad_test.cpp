@@ -1,4 +1,4 @@
-// Integration coverage for energy VAD ownership, shared controls and processor-driven decisions.
+// Integration coverage for energy VAD ownership, shared controls and enhancer-driven decisions.
 #include "aic.hpp"
 #include "wav_io.hpp"
 
@@ -42,19 +42,19 @@ int main(int argc, char** argv)
         aic_test::Audio input;
         require(aic_test::load_mono_wav(argv[2], input), "Could not load audio fixture");
 
-        // Return a live context after the processor and all other handles have been destroyed.
+        // Return a live context after the enhancer and all other handles have been destroyed.
         auto survivor = [&]()
         {
-            auto result = aic::Processor::create(model, license);
+            auto result = aic::Enhancer::create(model, license);
             check(result.error);
-            auto processor      = result.take();
-            auto control_result = processor.create_context();
+            auto enhancer       = result.take();
+            auto control_result = enhancer.create_context();
             check(control_result.error);
             auto control      = control_result.take();
-            auto first_result = processor.create_energy_vad_context();
+            auto first_result = enhancer.create_energy_vad_context();
             check(first_result.error);
             auto first         = first_result.take();
-            auto second_result = processor.create_energy_vad_context();
+            auto second_result = enhancer.create_energy_vad_context();
             check(second_result.error);
             auto second = second_result.take();
             require(!first.is_speech_detected(), "Initial prediction must be false");
@@ -62,7 +62,7 @@ int main(int argc, char** argv)
                     "Base delay mismatch");
 
             const auto block_size = model.get_optimal_block_size(input.sample_rate);
-            check(processor.initialize(input.sample_rate, block_size, false));
+            check(enhancer.initialize(input.sample_rate, block_size, false));
             require(first.get_prediction_delay() == control.get_audio_delay(), "Delay mismatch");
             check(first.set_parameter(aic::VadParameter::Sensitivity, 8.0f));
             require(second.get_parameter(aic::VadParameter::Sensitivity) == 8.0f,
@@ -81,11 +81,13 @@ int main(int argc, char** argv)
             std::vector<float> block(block_size);
             for (int mode = 0; mode < 3; ++mode)
             {
+                // Enhancer reset is applied at the next process call. The prediction is already
+                // clear: initially, and after the energy VAD reset at the end of each mode.
                 check(control.reset());
-                require(!first.is_speech_detected(), "Processor reset must clear VAD");
-                check(control.set_parameter(aic::ProcessorParameter::Bypass,
-                                            mode == 1 ? 1.0f : 0.0f));
-                check(control.set_parameter(aic::ProcessorParameter::EnhancementLevel,
+                require(!first.is_speech_detected(), "Prediction must be clear before processing");
+                check(
+                    control.set_parameter(aic::EnhancerParameter::Bypass, mode == 1 ? 1.0f : 0.0f));
+                check(control.set_parameter(aic::EnhancerParameter::EnhancementLevel,
                                             mode == 2 ? 0.0f : 1.0f));
                 bool detected = false;
                 for (size_t offset = 0; offset < input.samples.size(); offset += block_size)
@@ -93,7 +95,7 @@ int main(int argc, char** argv)
                     std::fill(block.begin(), block.end(), 0.0f);
                     const size_t count = std::min(block_size, input.samples.size() - offset);
                     std::copy_n(input.samples.data() + offset, count, block.data());
-                    check(processor.process(block.data(), block.size()));
+                    check(enhancer.process(block.data(), block.size()));
                     const bool speech = first.is_speech_detected();
                     require(speech == second.is_speech_detected(),
                             "Contexts must share predictions");
@@ -105,7 +107,7 @@ int main(int argc, char** argv)
                 require(first.get_parameter(aic::VadParameter::Sensitivity) == 8.0f,
                         "Reset must retain parameters");
             }
-            check(processor.initialize(input.sample_rate, block_size + 17, true));
+            check(enhancer.initialize(input.sample_rate, block_size + 17, true));
             require(first.get_prediction_delay() == control.get_audio_delay(),
                     "Variable block delay mismatch");
             second     = std::move(first);
@@ -116,7 +118,7 @@ int main(int argc, char** argv)
         }();
         check(survivor.reset());
         require(!survivor.is_speech_detected(),
-                "Context must remain valid after processor destruction");
+                "Context must remain valid after enhancer destruction");
         check(survivor.set_parameter(aic::VadParameter::Sensitivity, 7.0f));
         require(survivor.get_parameter(aic::VadParameter::Sensitivity) == 7.0f,
                 "Surviving context controls must remain valid");

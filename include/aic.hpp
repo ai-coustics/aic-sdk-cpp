@@ -22,18 +22,35 @@ enum class ErrorCode : int
     NullPointer = AIC_ERROR_CODE_NULL_POINTER,
     /// Parameter value is outside the acceptable range. Check documentation for valid values.
     ParameterOutOfRange = AIC_ERROR_CODE_PARAMETER_OUT_OF_RANGE,
-    /// Handle must be initialized before calling this operation. Call Processor::initialize,
-    /// Vad::initialize or Collector::initialize first.
+    /// Object must be initialized before calling this operation. Call Enhancer::initialize,
+    /// Vad::initialize, Collector::initialize, or the `initialize` method of an experimental
+    /// object first.
     NotInitialized = AIC_ERROR_CODE_NOT_INITIALIZED,
     /// Audio configuration (sample_rate, block_size) is not supported by the model.
     AudioConfigUnsupported = AIC_ERROR_CODE_AUDIO_CONFIG_UNSUPPORTED,
     /// Audio block configuration differs from the one provided during initialization.
     AudioConfigMismatch = AIC_ERROR_CODE_AUDIO_CONFIG_MISMATCH,
-    /// Processing is not allowed because the SDK key was not authorized or usage reporting failed.
-    /// Check if you have an internet connection.
+    /// Processing is not allowed because the SDK key was not authorized, usage reporting failed or
+    /// the session was terminated. Check if you have an internet connection.
     ProcessingNotAllowed = AIC_ERROR_CODE_PROCESSING_NOT_ALLOWED,
-    /// Internal error occurred. Contact support.
+    /// An internal SDK error occurred. This is a bug. Consider reporting the error to the
+    /// ai-coustics team.
     InternalError = AIC_ERROR_CODE_INTERNAL_ERROR,
+    /// The operation is not valid. Check the documentation for valid usage.
+    InvalidOperation = AIC_ERROR_CODE_INVALID_OPERATION,
+    /// The operation is not ready to complete yet. Only returned by the experimental API.
+    NotReady = AIC_ERROR_CODE_NOT_READY,
+    /// The batch enhancer already has `max_streams` streams. Only returned by the experimental
+    /// API.
+    TooManyStreams = AIC_ERROR_CODE_TOO_MANY_STREAMS,
+    /// The requested processing backend is not available in this build of the SDK. Only returned
+    /// by the experimental API.
+    BackendUnsupported = AIC_ERROR_CODE_BACKEND_UNSUPPORTED,
+    /// The GPU is unavailable: no GPU is visible, no usable driver, or cuBLAS or cuDNN is missing
+    /// or too old. Only returned by the experimental API.
+    DeviceUnavailable = AIC_ERROR_CODE_DEVICE_UNAVAILABLE,
+    /// The GPU ran out of memory. Only returned by the experimental API.
+    DeviceOutOfMemory = AIC_ERROR_CODE_DEVICE_OUT_OF_MEMORY,
     /// License key format is invalid or corrupted. Verify the key was copied correctly.
     LicenseFormatInvalid = AIC_ERROR_CODE_LICENSE_FORMAT_INVALID,
     /// License version is not compatible with the SDK version. Update SDK or contact support.
@@ -52,8 +69,8 @@ enum class ErrorCode : int
     FileSystemError = AIC_ERROR_CODE_FILE_SYSTEM_ERROR,
     /// The model data is not aligned to 64 bytes.
     ModelDataUnaligned = AIC_ERROR_CODE_MODEL_DATA_UNALIGNED,
-    /// The model type is not supported by the requested API (e.g. passing a VAD model to a
-    /// Processor, an enhancement model to a Vad, or a non-analysis model to an analyzer pair).
+    /// The model type is not supported by the requested API (e.g. passing a VAD model to an
+    /// Enhancer, an enhancement model to a Vad, or a non-analysis model to an analyzer pair).
     ModelTypeUnsupported = AIC_ERROR_CODE_MODEL_TYPE_UNSUPPORTED,
 };
 
@@ -87,9 +104,9 @@ template <typename T> struct Result
 };
 
 /**
- * OpenTelemetry configuration for a processor or VAD session.
+ * OpenTelemetry configuration for an enhancer or VAD session.
  *
- * Pass a pointer to this struct as the `otel_config` argument of `Processor::create` or
+ * Pass a pointer to this struct as the `otel_config` argument of `Enhancer::create` or
  * `Vad::create` to enable telemetry and optionally associate it with a specific session ID.
  * Pass `nullptr` to use the environment variable `AIC_SDK_OTEL_ENABLE` instead.
  */
@@ -146,7 +163,7 @@ struct AnalysisResult
 /**
  * Configurable parameters for audio processing.
  */
-enum class ProcessorParameter : int
+enum class EnhancerParameter : int
 {
     /**
      * Controls whether audio processing is bypassed while preserving algorithmic delay.
@@ -161,7 +178,7 @@ enum class ProcessorParameter : int
      *
      * **Default:** 0.0
      */
-    Bypass = AIC_PROCESSOR_PARAMETER_BYPASS,
+    Bypass = AIC_ENHANCER_PARAMETER_BYPASS,
     /**
      * A tunable parameter to optimize for specific STT engines, deployment environments,
      * and user experience requirements.
@@ -174,7 +191,7 @@ enum class ProcessorParameter : int
      *
      * **Range:** 0.0 to 1.0
      */
-    EnhancementLevel = AIC_PROCESSOR_PARAMETER_ENHANCEMENT_LEVEL,
+    EnhancementLevel = AIC_ENHANCER_PARAMETER_ENHANCEMENT_LEVEL,
 };
 
 /**
@@ -240,6 +257,13 @@ enum class VadParameter : int
     MinimumSpeechDuration = AIC_VAD_PARAMETER_MINIMUM_SPEECH_DURATION,
 };
 
+// Experimental classes that need access to Model internals, declared in aic_experimental.hpp.
+namespace experimental
+{
+class BatchEnhancer;
+class HandoverDetector;
+} // namespace experimental
+
 // ---------------------------
 // Model wrapper
 // ---------------------------
@@ -295,7 +319,7 @@ class Model
     /**
      * Creates a new model instance from a model file.
      *
-     * A single model instance can be used to create multiple processors, VADs or analyzers,
+     * A single model instance can be used to create multiple enhancers, VADs or analyzers,
      * according to the model type.
      *
      * The model data is memory-mapped from the file, not copied.
@@ -303,7 +327,7 @@ class Model
      * @param file_path UTF-8 path to the model file.
      * @return Result containing the Model and an ErrorCode.
      *
-     * @note Processor, Vad and Analyzer instances retain a shared reference to the model data.
+     * @note Enhancer, Vad and Analyzer instances retain a shared reference to the model data.
      *       It is safe to destroy the Model after creating the desired objects.
      *       The shared model data is released after all of them are destroyed.
      * @warning The file must not be modified or deleted while the Model, or any object created
@@ -315,14 +339,14 @@ class Model
      * Creates a new model instance from a memory buffer.
      *
      * The buffer is referenced, not copied. It must remain valid and unchanged until the Model
-     * and every Processor, Vad or Analyzer created from it have all been destroyed.
+     * and every Enhancer, Vad or Analyzer created from it have all been destroyed.
      * Destroying these objects does not free the caller-owned buffer.
      *
      * @param buffer Pointer to model bytes (must be non-null and 64-byte aligned).
      * @param buffer_len Size of the model buffer in bytes.
      * @return Result containing the Model and an ErrorCode.
      *
-     * @note Processor, Vad and Analyzer instances retain a shared reference to the model data.
+     * @note Enhancer, Vad and Analyzer instances retain a shared reference to the model data.
      *       It is safe to destroy the Model after creating the desired objects.
      */
     static Result<Model> create_from_buffer(const uint8_t* buffer, size_t buffer_len);
@@ -367,7 +391,7 @@ class Model
      * **Sample rate and optimal block size relationship:**
      *
      * When using different sample rates than the model's native rate, the optimal block size
-     * (returned by Model::get_optimal_block_size) will change. The processor's audio delay
+     * (returned by Model::get_optimal_block_size) will change. The enhancer's audio delay
      * remains constant regardless of sample rate as long as you use the optimal block size
      * for that rate.
      *
@@ -394,7 +418,7 @@ class Model
      *
      * Using the optimal block size minimizes latency by avoiding internal buffering.
      *
-     * **When you use a different block size than the optimal value, the processor will
+     * **When you use a different block size than the optimal value, the enhancer will
      * introduce additional buffering latency on top of its base processing delay.**
      *
      * The optimal block size varies based on the sample rate. Each model operates on a
@@ -402,7 +426,7 @@ class Model
      * For example, a model designed for 10 ms processing windows requires 480 samples at
      * 48 kHz, but only 160 samples at 16 kHz to capture the same duration of audio.
      *
-     * Call this function with your intended sample rate before calling Processor::initialize
+     * Call this function with your intended sample rate before calling Enhancer::initialize
      * or Vad::initialize to determine the best block size for minimal latency.
      *
      * @param sample_rate Sample rate in Hz for which to calculate the optimal block size.
@@ -420,11 +444,13 @@ class Model
     }
 
   private:
-    // Friend declarations: allow Processor, Vad and AnalyzerPair to access the raw model handle for
-    // creation.
-    friend class Processor;
+    // Friend declarations: allow Enhancer, Vad, AnalyzerPair and the experimental classes to
+    // access the raw model handle for creation.
+    friend class Enhancer;
     friend class Vad;
     friend struct AnalyzerPair;
+    friend class experimental::BatchEnhancer;
+    friend class experimental::HandoverDetector;
 
     // Creates an empty Model wrapper for internal use when creation fails.
     Model() : model_(nullptr) {}
@@ -437,19 +463,19 @@ class Model
 // ---------------------------
 
 /**
- * Audio configuration for a Processor, Vad or Collector.
+ * Audio configuration for an Enhancer, Vad, Collector or one of the experimental objects.
  *
  * All audio APIs are mono. To handle multi-channel audio, downmix to mono before processing,
- * or create one Processor / Vad / Collector per channel.
+ * or create one Enhancer / Vad / Collector per channel.
  */
-struct ProcessorConfig
+struct AudioConfig
 {
     uint32_t sample_rate;
     size_t   block_size;
     bool     variable_block_size;
 
     /**
-     * Constructs a ProcessorConfig with the specified parameters.
+     * Constructs an AudioConfig with the specified parameters.
      *
      * @param sample_rate Audio sample rate in Hz.
      * @param block_size Number of samples per process call (the maximum, if variable_block_size
@@ -457,7 +483,7 @@ struct ProcessorConfig
      * @param variable_block_size True to permit shorter calls at the cost of added delay,
      *                            false for a fixed block size.
      */
-    ProcessorConfig(uint32_t sample_rate, size_t block_size, bool variable_block_size = false)
+    AudioConfig(uint32_t sample_rate, size_t block_size, bool variable_block_size = false)
         : sample_rate(sample_rate)
         , block_size(block_size)
         , variable_block_size(variable_block_size)
@@ -465,45 +491,47 @@ struct ProcessorConfig
 };
 
 // ---------------------------
-// Processor context wrapper
+// Enhancer context wrapper
 // ---------------------------
 
-class ProcessorContext
+class EnhancerContext
 {
   private:
-    ::AicProcessorContext* context_;
+    ::AicEnhancerContext* context_;
 
   public:
     /**
-     * Releases this context handle without destroying the backing processor.
+     * Releases this context handle without destroying the backing enhancer.
      *
+     * @note Real-time safe, unless the enhancer was already destroyed: then releasing the last
+     *       context frees memory.
      * @warning Do not use this handle concurrently with destruction or move assignment.
      *          Calls using other context handles may continue.
      */
-    ~ProcessorContext()
+    ~EnhancerContext()
     {
         if (context_)
         {
-            aic_processor_context_destroy(context_);
+            aic_enhancer_context_destroy(context_);
         }
     }
 
-    // Move constructor: the handle from the source ProcessorContext gets moved into the new
-    // ProcessorContext
-    ProcessorContext(ProcessorContext&& other) noexcept : context_(other.context_)
+    // Move constructor: the handle from the source EnhancerContext gets moved into the new
+    // EnhancerContext
+    EnhancerContext(EnhancerContext&& other) noexcept : context_(other.context_)
     {
         other.context_ = nullptr;
     }
 
     // Move assignment: replaces the currently owned handle with the source handle and clears the
     // source
-    ProcessorContext& operator=(ProcessorContext&& other) noexcept
+    EnhancerContext& operator=(EnhancerContext&& other) noexcept
     {
         if (this != &other)
         {
             if (context_)
             {
-                aic_processor_context_destroy(context_);
+                aic_enhancer_context_destroy(context_);
             }
             context_       = other.context_;
             other.context_ = nullptr;
@@ -513,27 +541,30 @@ class ProcessorContext
 
     // Deleted copy constructor: copying is disabled because this wrapper has unique ownership of
     // the handle
-    ProcessorContext(const ProcessorContext&) = delete;
+    EnhancerContext(const EnhancerContext&) = delete;
 
     // Deleted copy assignment: copying is disabled for the same reason as the copy constructor
-    ProcessorContext& operator=(const ProcessorContext&) = delete;
+    EnhancerContext& operator=(const EnhancerContext&) = delete;
 
     /**
-     * Clears all internal state and buffers.
+     * Requests a reset of internal processing state and buffers before the next processing call.
+     * Any associated energy VAD is also reset when the request is handled.
      *
-     * Call this when the audio stream is interrupted or when seeking
-     * to prevent artifacts from previous audio content.
+     * Reset does not wait for or cancel an in-flight Enhancer::process call. That call may still
+     * produce audio and predictions from before the reset. Discard its results when interrupting
+     * or seeking the stream.
      *
-     * The processor stays initialized to the configured settings. Any associated energy VAD
-     * is also reset.
+     * For a clean stream boundary, stop submitting audio, wait for in-flight processing to
+     * finish, reset, discard any queued output, and then resume processing. The enhancer stays
+     * initialized and retains its configured settings.
      *
-     * @return ErrorCode::Success on success, or an error code on failure.
+     * @return ErrorCode::Success if the reset was requested, or an error code on failure.
      *
      * @note Thread-safe and real-time safe.
      */
     ErrorCode reset() const
     {
-        ::AicErrorCode rc = aic_processor_context_reset(context_);
+        ::AicErrorCode rc = aic_enhancer_context_reset(context_);
         return static_cast<ErrorCode>(static_cast<int>(rc));
     }
 
@@ -544,16 +575,16 @@ class ProcessorContext
      * This function can be called from any thread.
      *
      * @param parameter Parameter to modify.
-     * @param value New parameter value. See ProcessorParameter for ranges.
+     * @param value New parameter value. See EnhancerParameter for ranges.
      * @return ErrorCode::Success on success, or ErrorCode::ParameterOutOfRange for a value
      *         outside the valid range.
      *
      * @note Thread-safe and real-time safe.
      */
-    ErrorCode set_parameter(ProcessorParameter parameter, float value) const
+    ErrorCode set_parameter(EnhancerParameter parameter, float value) const
     {
-        ::AicErrorCode rc = aic_processor_context_set_parameter(
-            context_, static_cast<::AicProcessorParameter>(static_cast<int>(parameter)), value);
+        ::AicErrorCode rc = aic_enhancer_context_set_parameter(
+            context_, static_cast<::AicEnhancerParameter>(static_cast<int>(parameter)), value);
         return static_cast<ErrorCode>(static_cast<int>(rc));
     }
 
@@ -567,11 +598,11 @@ class ProcessorContext
      *
      * @note Thread-safe and real-time safe.
      */
-    float get_parameter(ProcessorParameter parameter) const
+    float get_parameter(EnhancerParameter parameter) const
     {
         float          value = 0.0f;
-        ::AicErrorCode rc    = aic_processor_context_get_parameter(
-            context_, static_cast<::AicProcessorParameter>(static_cast<int>(parameter)), &value);
+        ::AicErrorCode rc    = aic_enhancer_context_get_parameter(
+            context_, static_cast<::AicEnhancerParameter>(static_cast<int>(parameter)), &value);
         assert(rc == AIC_ERROR_CODE_SUCCESS);
         (void) rc;
         return value;
@@ -580,16 +611,16 @@ class ProcessorContext
     /**
      * Returns the delay applied to the audio in samples for the current audio configuration.
      *
-     * This function provides the complete end-to-end latency introduced by the processor,
-     * which includes both algorithmic processing delay and any buffering overhead.
-     * The processed audio leaves Processor::process this many samples behind its input.
+     * This value includes algorithmic processing delay and internal audio buffering.
+     * The processed audio leaves Enhancer::process this many samples behind its input.
+     * It does not include execution time or application scheduling delays.
      * Use this value to synchronize enhanced audio with other streams or to implement
      * delay compensation in your application.
      *
      * @return Audio delay in samples.
      *
      * @note Before initialization, returns the base processing delay using the
-     *       processor's optimal block size at its native sample rate. After initialization,
+     *       enhancer's optimal block size at its native sample rate. After initialization,
      *       returns the delay for the configured sample rate and block size.
      * @note The delay value is expressed in samples at the configured sample rate.
      *       To convert to milliseconds: delay_ms = (delay_samples * 1000) / sample_rate.
@@ -599,14 +630,14 @@ class ProcessorContext
     size_t get_audio_delay() const
     {
         size_t         delay = 0;
-        ::AicErrorCode rc    = aic_processor_context_get_audio_delay(context_, &delay);
+        ::AicErrorCode rc    = aic_enhancer_context_get_audio_delay(context_, &delay);
         assert(rc == AIC_ERROR_CODE_SUCCESS);
         (void) rc;
         return delay;
     }
 
     /**
-     * Replaces the bearer token on a running processor.
+     * Replaces the bearer token on a running enhancer.
      *
      * Use this when your license key is a JWT and needs to be refreshed before it expires.
      * Audio processing continues uninterrupted; the context handle stays valid and the new
@@ -633,28 +664,29 @@ class ProcessorContext
      */
     ErrorCode update_bearer_token(const std::string& token) const
     {
-        ::AicErrorCode rc = aic_processor_context_update_bearer_token(context_, token.c_str());
+        ::AicErrorCode rc = aic_enhancer_context_update_bearer_token(context_, token.c_str());
         return static_cast<ErrorCode>(static_cast<int>(rc));
     }
 
   private:
-    // Friend declaration: allows Processor to construct ProcessorContext instances from raw handles
-    friend class Processor;
+    // Friend declaration: allows Enhancer to construct EnhancerContext instances from raw handles
+    friend class Enhancer;
 
     // Constructor: creates an empty context wrapper for internal use when creation fails
-    ProcessorContext() : context_(nullptr) {}
+    EnhancerContext() : context_(nullptr) {}
 
-    // Constructor: wraps an existing SDK processor context handle; this instance becomes
+    // Constructor: wraps an existing SDK enhancer context handle; this instance becomes
     // responsible for destroying it
-    explicit ProcessorContext(::AicProcessorContext* context) : context_(context) {}
+    explicit EnhancerContext(::AicEnhancerContext* context) : context_(context) {}
 };
 
 /**
- * Move-only control handle for a processor's energy-based VAD.
+ * Move-only control handle for an enhancer's energy-based VAD.
  *
- * All contexts from one processor share state and parameters. A context may safely outlive
- * its processor. Control and query methods are thread-safe and real-time safe; destruction
- * is not real-time safe and must not overlap calls on the same handle.
+ * All contexts from one enhancer share state and parameters. A context may safely outlive
+ * its enhancer. Control and query methods are thread-safe and real-time safe. Destruction is
+ * real-time safe unless the enhancer was already destroyed, and must not overlap calls on the
+ * same handle.
  */
 class EnergyVadContext
 {
@@ -663,8 +695,11 @@ class EnergyVadContext
 
   public:
     /**
-     * Releases this context handle without destroying the backing processor or disabling
-     * its energy VAD. Deallocates memory; not real-time safe.
+     * Releases this context handle without destroying the backing enhancer or disabling
+     * its energy VAD.
+     *
+     * @note Real-time safe, unless the enhancer was already destroyed: then releasing the last
+     *       context frees memory.
      *
      * @warning Do not use this handle concurrently with destruction or move assignment.
      *          Calls using other context handles may continue.
@@ -707,12 +742,19 @@ class EnergyVadContext
     EnergyVadContext& operator=(const EnergyVadContext&) = delete;
 
     /**
-     * Clears the energy VAD state and immediately resets the prediction to false.
+     * Clears the published speech detection value immediately and requests a detector reset
+     * before the next energy VAD hop is processed.
      *
-     * Call when seeking or when the stream is interrupted. Parameters are retained and the
-     * backing processor is not reset. ProcessorContext::reset also resets this VAD.
+     * Reset does not wait for or cancel in-flight processing. The backing enhancer may still
+     * publish predictions from pre-reset audio after reset returns. Ignore results from that
+     * processing call when interrupting or seeking the stream.
      *
-     * @return ErrorCode::Success on success, or an error code on failure.
+     * For a clean stream boundary, stop submitting audio, wait for in-flight processing to
+     * finish, reset the backing enhancer with EnhancerContext::reset (which also resets this
+     * VAD), and then resume. Resetting only this energy VAD retains its parameters and does not
+     * reset the backing enhancer's model or audio buffers.
+     *
+     * @return ErrorCode::Success if the reset was requested, or an error code on failure.
      * @note Thread-safe and real-time safe.
      */
     ErrorCode reset() const
@@ -724,8 +766,8 @@ class EnergyVadContext
     /**
      * Returns the energy VAD's prediction, false before processing or after reset.
      *
-     * Predictions update automatically during Processor::process, using the enhanced signal
-     * before output mixing. They stop updating if the processor stops processing or is destroyed.
+     * Predictions update automatically during Enhancer::process, using the enhanced signal
+     * before output mixing. They stop updating if the enhancer stops processing or is destroyed.
      * The prediction lags input by get_prediction_delay() samples; speech hold and minimum
      * speech duration additionally affect decision timing.
      *
@@ -741,7 +783,7 @@ class EnergyVadContext
     }
 
     /**
-     * Returns prediction latency in samples, equal to ProcessorContext::get_audio_delay.
+     * Returns prediction latency in samples, equal to EnhancerContext::get_audio_delay.
      *
      * Energy detection adds no extra enhancement pass or audio delay. Speech hold and minimum
      * speech duration are not included in this value.
@@ -806,8 +848,8 @@ class EnergyVadContext
     }
 
   private:
-    // Friend declaration: allows Processor to construct EnergyVadContext instances from raw handles
-    friend class Processor;
+    // Friend declaration: allows Enhancer to construct EnergyVadContext instances from raw handles
+    friend class Enhancer;
 
     // Constructor: creates an empty VAD context wrapper for internal use when creation fails
     EnergyVadContext() : context_(nullptr) {}
@@ -817,68 +859,68 @@ class EnergyVadContext
 };
 
 // ---------------------------
-// Processor wrapper
+// Enhancer wrapper
 // ---------------------------
 
-class Processor
+class Enhancer
 {
   private:
-    ::AicProcessor* processor_;
+    ::AicEnhancer* enhancer_;
 
   public:
     /**
-     * Releases the owned processor handle.
+     * Releases the owned enhancer handle.
      *
      * @warning Do not use this object from another thread during destruction or move assignment.
      */
-    ~Processor()
+    ~Enhancer()
     {
-        if (processor_)
+        if (enhancer_)
         {
-            aic_processor_destroy(processor_);
+            aic_enhancer_destroy(enhancer_);
         }
     }
 
-    // Move constructor: the handle from the source Processor gets moved into the new Processor
-    Processor(Processor&& other) noexcept : processor_(other.processor_)
+    // Move constructor: the handle from the source Enhancer gets moved into the new Enhancer
+    Enhancer(Enhancer&& other) noexcept : enhancer_(other.enhancer_)
     {
-        other.processor_ = nullptr;
+        other.enhancer_ = nullptr;
     }
 
     // Move assignment: replaces the currently owned handle with the source handle and clears the
     // source
-    Processor& operator=(Processor&& other) noexcept
+    Enhancer& operator=(Enhancer&& other) noexcept
     {
         if (this != &other)
         {
-            if (processor_)
+            if (enhancer_)
             {
-                aic_processor_destroy(processor_);
+                aic_enhancer_destroy(enhancer_);
             }
-            processor_       = other.processor_;
-            other.processor_ = nullptr;
+            enhancer_       = other.enhancer_;
+            other.enhancer_ = nullptr;
         }
         return *this;
     }
 
     // Deleted copy constructor: copying is disabled because this wrapper has unique ownership of
     // the handle
-    Processor(const Processor&) = delete;
+    Enhancer(const Enhancer&) = delete;
 
     // Deleted copy assignment: copying is disabled for the same reason as the copy constructor
-    Processor& operator=(const Processor&) = delete;
+    Enhancer& operator=(const Enhancer&) = delete;
 
     /**
-     * Creates a new audio processor instance from an enhancement or bypass model.
+     * Creates a new audio enhancer instance from an enhancement or bypass model.
      *
-     * Multiple processors can be created to process different audio streams simultaneously
-     * or to switch between different enhancement algorithms during runtime.
+     * Multiple enhancers can be created to process different audio streams simultaneously
+     * or to switch between different enhancement models at runtime.
      *
      * @param model Enhancement or bypass model instance to process.
      * @param license_key SDK license key. Accepts both regular license keys and JWT tokens.
      * @param otel_config Optional OpenTelemetry configuration. Pass nullptr to use the
      *                    `AIC_SDK_OTEL_ENABLE` environment variable instead.
-     * @return Result containing the Processor and an ErrorCode. Returns
+     * @return Result containing the Enhancer and an ErrorCode. Returns
      *         ErrorCode::ModelTypeUnsupported if the model is not an enhancement or bypass model.
      *
      * License errors include ErrorCode::LicenseFormatInvalid,
@@ -886,18 +928,24 @@ class Processor
      *
      * @note Reusing a Model creates independent instances sharing its underlying data.
      *       The Model handle may be destroyed first, but its backing buffer/file must remain
-     *       valid and unchanged for the lifetime of the Processor.
+     *       valid and unchanged for the lifetime of the Enhancer.
+     * @warning Allocates memory. Avoid calling from real-time audio threads.
      */
-    static Result<Processor> create(const Model&       model,
-                                    const std::string& license_key,
-                                    const OtelConfig*  otel_config = nullptr);
+    static Result<Enhancer> create(const Model&       model,
+                                   const std::string& license_key,
+                                   const OtelConfig*  otel_config = nullptr);
 
     /**
-     * Configures the processor for a specific audio format.
+     * Configures the enhancer for a specific audio format.
      *
      * This function must be called before processing any audio.
      * For the lowest delay use the sample rate and block size returned by
      * Model::get_optimal_sample_rate and Model::get_optimal_block_size.
+     *
+     * If initialization fails, the enhancer is left uninitialized. A successful initialization
+     * must be completed before processing audio again. Successful reinitialization clears
+     * buffered audio and processing history, including energy VAD predictions. The configured
+     * enhancement settings are retained.
      *
      * @param sample_rate Audio sample rate in Hz (8000 - 192000).
      * @param block_size Number of samples per process call (the maximum, if variable_block_size
@@ -907,15 +955,15 @@ class Processor
      * @return ErrorCode::Success if configuration is accepted, or
      *         ErrorCode::AudioConfigUnsupported if the configuration is unsupported.
      *
-     * @note The processor is mono only. Downmix multi-channel audio before processing, or create
-     *       one processor per channel.
-     * @warning Allocates memory; not real-time safe. Do not use the processor object from
+     * @note The enhancer is mono only. Downmix multi-channel audio before processing, or create
+     *       one enhancer per channel.
+     * @warning Allocates memory; not real-time safe. Do not use the enhancer object from
      *          another thread during initialization.
      */
     ErrorCode initialize(uint32_t sample_rate, size_t block_size, bool variable_block_size)
     {
         ::AicErrorCode rc =
-            aic_processor_initialize(processor_, sample_rate, block_size, variable_block_size);
+            aic_enhancer_initialize(enhancer_, sample_rate, block_size, variable_block_size);
         return static_cast<ErrorCode>(static_cast<int>(rc));
     }
 
@@ -931,72 +979,77 @@ class Processor
      *         ErrorCode::NullPointer for a null audio pointer.
      *         ErrorCode::ProcessingNotAllowed indicates authorization or usage-reporting failure.
      *
-     * @warning Real-time safe, but do not use the processor object from another thread during
-     *          this call.
+     * @warning Real-time safe, but do not use the enhancer object from another thread during
+     *          this call. Its context APIs may be called concurrently.
      */
     ErrorCode process(float* audio, size_t audio_len)
     {
-        ::AicErrorCode rc = aic_processor_process(processor_, audio, audio_len);
+        ::AicErrorCode rc = aic_enhancer_process(enhancer_, audio, audio_len);
         return static_cast<ErrorCode>(static_cast<int>(rc));
     }
 
     /**
-     * Terminates the telemetry session associated with this processor.
+     * Terminates the telemetry session associated with this enhancer.
      *
-     * Once the request has been handled, the processor is no longer allowed to process audio.
+     * Once the request has been handled, the enhancer is no longer allowed to process audio.
      *
-     * A telemetry session is stopped automatically when the Processor is destroyed. Use this
+     * A telemetry session is stopped automatically when the Enhancer is destroyed. Use this
      * function in lifecycle management events where destruction may be delayed, for example when
      * this SDK is wrapped by a language with automatic memory management.
      *
      * Blocks until the telemetry session is terminated unless another session is still alive.
-     * In that case, returns early and termination happens asynchronously.
+     * In that case, returns early and termination happens asynchronously. The wait depends on
+     * all active SDK telemetry sessions, including those of other object types.
+     *
+     * After termination, processing cannot be restarted. Create a new Enhancer to process audio
+     * again.
      *
      * @return ErrorCode::Success if termination was requested successfully, or an error code on
      *         failure.
      *
      * @warning Not real-time safe; may block until the session is terminated. Not thread-safe;
-     *          ensure no other threads are using the processor while this call is active.
+     *          ensure no other threads are using the enhancer while this call is active.
      */
     ErrorCode terminate_session()
     {
-        ::AicErrorCode rc = aic_processor_terminate_session(processor_);
+        ::AicErrorCode rc = aic_enhancer_terminate_session(enhancer_);
         return static_cast<ErrorCode>(static_cast<int>(rc));
     }
 
     /**
-     * Creates a processor context handle for thread-safe control APIs.
+     * Creates an enhancer context handle for thread-safe control APIs.
      *
-     * The returned context can be used to reset the processor, adjust parameters,
+     * The returned context can be used to reset the enhancer, adjust parameters,
      * and query the audio delay from any thread.
      *
-     * @return Result containing the ProcessorContext and an ErrorCode.
+     * @return Result containing the EnhancerContext and an ErrorCode.
      *
-     * @warning Context creation is not guaranteed real-time safe.
+     * @note Real-time safe. Do not call this while Enhancer::process or another method that is
+     *       not thread-safe uses the enhancer. Existing contexts may be used concurrently.
      */
-    Result<ProcessorContext> create_context() const;
+    Result<EnhancerContext> create_context() const;
 
     /**
-     * Creates a context for the energy VAD driven by this processor's enhanced signal.
+     * Creates a context for the energy VAD driven by this enhancer's enhanced signal.
      *
      * No separate model or process call is needed. All contexts share the same VAD.
      * Creating a context keeps enhancement inference active even when bypassed or when the
-     * enhancement level is zero, for the processor's lifetime, including after contexts are
-     * destroyed. A context can safely outlive the processor, but stops receiving new data.
+     * enhancement level is zero, for the enhancer's lifetime, including after contexts are
+     * destroyed. A context can safely outlive the enhancer, but stops receiving new data.
      *
-     * @return Result containing EnergyVadContext, or ErrorCode::ModelTypeUnsupported if this
-     *         processor does not support energy VAD.
-     * @warning Allocates memory; not real-time safe. Do not use or destroy the processor from
-     *          another thread during this call.
+     * @return Result containing the EnergyVadContext and an ErrorCode.
+     *
+     * @note Real-time safe. Do not call this while Enhancer::process or another method that is
+     *       not thread-safe uses the enhancer. Existing contexts may be used concurrently.
      */
     Result<EnergyVadContext> create_energy_vad_context() const;
 
   private:
-    // Constructor: creates an empty Processor wrapper for internal use when creation fails
-    Processor() : processor_(nullptr) {}
-    // Constructor: wraps an existing SDK processor handle; this instance becomes responsible for
+    // Constructor: creates an empty Enhancer wrapper for internal use when creation fails
+    Enhancer() : enhancer_(nullptr) {}
+    // Constructor: wraps an existing SDK enhancer handle; this instance becomes responsible for
     // destroying it
-    explicit Processor(::AicProcessor* processor) : processor_(processor) {}
+    explicit Enhancer(::AicEnhancer* enhancer) : enhancer_(enhancer) {}
 };
 
 // ---------------------------
@@ -1012,6 +1065,8 @@ class VadContext
     /**
      * Releases this context handle without destroying the backing VAD.
      *
+     * @note Real-time safe, unless the VAD was already destroyed: then releasing the last
+     *       context frees memory.
      * @warning Do not use this handle concurrently with destruction or move assignment.
      *          Calls using other context handles may continue.
      */
@@ -1053,15 +1108,18 @@ class VadContext
     VadContext& operator=(const VadContext&) = delete;
 
     /**
-     * Clears all internal state and buffers. This also resets the VAD state.
+     * Clears published predictions immediately and requests a stream, model, and VAD reset
+     * before the next processing call.
      *
-     * Call this when the audio stream is interrupted or when seeking to prevent mispredictions
-     * from previous audio content. The published speech decision and raw probability are cleared
-     * immediately, so queries cannot return stale values from the previous stream.
+     * Reset does not wait for or cancel an in-flight Vad::process call. That call may publish
+     * pre-reset predictions after reset returns. Ignore those predictions until a subsequent
+     * processing call has handled the reset and completed.
      *
-     * The VAD stays initialized to the configured settings.
+     * For a clean stream boundary when interrupting or seeking, stop submitting audio, wait for
+     * in-flight processing to finish, reset, and then resume processing. The VAD stays
+     * initialized and retains its configured settings.
      *
-     * @return ErrorCode::Success on success, or an error code on failure.
+     * @return ErrorCode::Success if the reset was requested, or an error code on failure.
      *
      * @note Thread-safe and real-time safe.
      */
@@ -1073,6 +1131,9 @@ class VadContext
 
     /**
      * Returns the VAD's prediction.
+     *
+     * The prediction is initially false. It gets updated as audio is processed through the VAD.
+     * Resetting the VAD erases the last prediction and sets the value back to false.
      *
      * **Important:**
      * - The latency of the VAD prediction is equal to the backing Vad's processing latency,
@@ -1096,6 +1157,9 @@ class VadContext
 
     /**
      * Returns the raw prediction of the VAD, without any processing.
+     *
+     * The prediction is initially 0.0. It gets updated as audio is processed through the VAD.
+     * Resetting the VAD erases the last prediction and sets the value back to 0.0.
      *
      * In contrast to is_speech_detected(), this returns the model's direct prediction without
      * going through the SDK's VAD post-processing, such as speech hold duration and sensitivity
@@ -1131,7 +1195,7 @@ class VadContext
      * This delay is **not** applied to the audio: Vad::process leaves its input buffer untouched.
      * The value only describes how far behind its input the published prediction is. When
      * enhancement and VAD run side by side on the same input block, this delay is independent of
-     * ProcessorContext::get_audio_delay.
+     * EnhancerContext::get_audio_delay.
      *
      * @return Prediction delay in samples.
      *
@@ -1249,8 +1313,8 @@ class VadContext
  * predictions through a VadContext.
  *
  * When enhancement and VAD run together, feed the Vad the original input audio rather than the
- * output of Processor::process. Vad::process does not modify its input, so calling it on the same
- * buffer before Processor::process keeps the VAD on the unprocessed signal.
+ * output of Enhancer::process. Vad::process does not modify its input, so calling it on the same
+ * buffer before Enhancer::process keeps the VAD on the unprocessed signal.
  */
 class Vad
 {
@@ -1318,6 +1382,7 @@ class Vad
      * @note Reusing a Model creates independent instances sharing its underlying data.
      *       The Model handle may be destroyed first, but its backing buffer/file must remain
      *       valid and unchanged for the lifetime of the Vad.
+     * @warning Allocates memory. Avoid calling from real-time audio threads.
      */
     static Result<Vad> create(const Model&       model,
                               const std::string& license_key,
@@ -1329,6 +1394,11 @@ class Vad
      * This function must be called before processing any audio.
      * For the most frequent prediction updates use the sample rate and block size returned by
      * Model::get_optimal_sample_rate and Model::get_optimal_block_size.
+     *
+     * If initialization fails, the VAD is left uninitialized. A successful initialization must
+     * be completed before processing audio again. Successful reinitialization clears the audio
+     * buffers, model state, and published predictions. The configured VAD parameters are
+     * retained.
      *
      * @param sample_rate Audio sample rate in Hz (8000 - 192000).
      * @param block_size Number of samples per process call (the maximum, if variable_block_size
@@ -1352,8 +1422,8 @@ class Vad
      * Processes the provided mono audio block and updates the VAD prediction.
      *
      * The input audio is read-only and is not modified. When also enhancing, pass original
-     * input here before Processor::process. Enhanced output differs from the signal the VAD
-     * model expects and adds the processor's audio delay to the VAD's prediction delay.
+     * input here before Enhancer::process. Enhanced output differs from the signal the VAD
+     * model expects and adds the enhancer's audio delay to the VAD's prediction delay.
      *
      * @param audio Non-null pointer to a mono audio block of audio_len samples.
      * @param audio_len Number of samples in the block. Must match the block size from
@@ -1365,7 +1435,7 @@ class Vad
      *         ErrorCode::ProcessingNotAllowed indicates authorization or usage-reporting failure.
      *
      * @warning Real-time safe, but do not use the VAD object from another thread during
-     *          this call.
+     *          this call. Its context APIs may be called concurrently.
      */
     ErrorCode process(const float* audio, size_t audio_len)
     {
@@ -1383,7 +1453,11 @@ class Vad
      * is wrapped by a language with automatic memory management.
      *
      * Blocks until the telemetry session is terminated unless another session is still alive.
-     * In that case, returns early and termination happens asynchronously.
+     * In that case, returns early and termination happens asynchronously. The wait depends on
+     * all active SDK telemetry sessions, including those of other object types.
+     *
+     * After termination, processing cannot be restarted. Create a new Vad to process audio
+     * again.
      *
      * @return ErrorCode::Success if termination was requested successfully, or an error code on
      *         failure.
@@ -1408,7 +1482,8 @@ class Vad
      *
      * @return Result containing the VadContext and an ErrorCode.
      *
-     * @warning Context creation is not guaranteed real-time safe.
+     * @note Real-time safe. Do not call this while Vad::process or another method that is not
+     *       thread-safe uses the VAD. Existing contexts may be used concurrently.
      */
     Result<VadContext> create_context() const;
 
@@ -1429,7 +1504,7 @@ class Vad
  *
  * A Collector is created together with an Analyzer via AnalyzerPair::create. Place the
  * Collector in your audio thread and feed it mono audio with Collector::buffer, mirroring the
- * Processor::process call. The Analyzer then reads the buffered audio from another thread.
+ * Enhancer::process call. The Analyzer then reads the buffered audio from another thread.
  *
  * The Collector retains a span of audio determined by the analysis model; as new samples are
  * buffered, the oldest audio is discarded.
@@ -1488,6 +1563,10 @@ class Collector
      * Must be called before buffering any audio. Using the sample rate and block size returned by
      * Model::get_optimal_sample_rate and Model::get_optimal_block_size avoids internal resampling
      * and rebuffering.
+     *
+     * If initialization fails, the collector is left uninitialized. A successful initialization
+     * must be completed before buffering audio again. Successful reinitialization clears
+     * buffered audio and collected history.
      *
      * @param sample_rate Audio sample rate in Hz (8000 - 192000).
      * @param block_size Number of samples per buffer call (the maximum, if variable_block_size
@@ -1657,7 +1736,11 @@ class Analyzer
      * this SDK is wrapped by a language with automatic memory management.
      *
      * Blocks until the telemetry session is terminated unless another session is still alive.
-     * In that case, returns early and termination happens asynchronously.
+     * In that case, returns early and termination happens asynchronously. The wait depends on
+     * all active SDK telemetry sessions, including those of other object types.
+     *
+     * After termination, analysis cannot be restarted. Create a new AnalyzerPair to analyze
+     * audio again.
      *
      * @return ErrorCode::Success if termination was requested successfully, or an error code on
      *         failure.

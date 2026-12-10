@@ -1,10 +1,10 @@
 // End-to-end enhancement test.
 //
-// Loads an audio file, enhances it with a Processor, and compares the result sample by sample
+// Loads an audio file, enhances it with an Enhancer, and compares the result sample by sample
 // against a pre-generated reference file. This mirrors the reference test in the C SDK
 // (aic-sdk-interface's `process_full_file`), so the same fixtures and the same tolerance apply.
 //
-// The whole file is passed to `Processor::process` in a single call, which is deliberately not the
+// The whole file is passed to `Enhancer::process` in a single call, which is deliberately not the
 // model's optimal block size: it exercises the internal block adapter with an arbitrary input
 // length. The enhancement level is set to 0.9 to cover a non-default parameter path.
 //
@@ -182,34 +182,33 @@ int main(int argc, char** argv)
     auto model = model_result.take();
     std::cout << "Model: " << model.get_id() << "\n";
 
-    auto processor_result = aic::Processor::create(model, license_key);
-    if (!processor_result.ok())
+    auto enhancer_result = aic::Enhancer::create(model, license_key);
+    if (!enhancer_result.ok())
     {
-        std::cerr << "Processor creation failed with error: "
-                  << static_cast<int>(processor_result.error) << "\n";
+        std::cerr << "Enhancer creation failed with error: "
+                  << static_cast<int>(enhancer_result.error) << "\n";
         return 1;
     }
-    auto processor = processor_result.take();
+    auto enhancer = enhancer_result.take();
 
     // One block holding the whole file: a deliberately non-optimal block size.
-    auto err = processor.initialize(input.sample_rate, input.samples.size(), false);
+    auto err = enhancer.initialize(input.sample_rate, input.samples.size(), false);
     if (err != aic::ErrorCode::Success)
     {
-        std::cerr << "Processor initialization failed with error: " << static_cast<int>(err)
-                  << "\n";
+        std::cerr << "Enhancer initialization failed with error: " << static_cast<int>(err) << "\n";
         return 1;
     }
 
-    auto context_result = processor.create_context();
+    auto context_result = enhancer.create_context();
     if (!context_result.ok())
     {
-        std::cerr << "Processor context creation failed with error: "
+        std::cerr << "Enhancer context creation failed with error: "
                   << static_cast<int>(context_result.error) << "\n";
         return 1;
     }
     auto context = context_result.take();
 
-    err = context.set_parameter(aic::ProcessorParameter::EnhancementLevel, 0.9f);
+    err = context.set_parameter(aic::EnhancerParameter::EnhancementLevel, 0.9f);
     if (err != aic::ErrorCode::Success)
     {
         std::cerr << "Failed to set enhancement level: " << static_cast<int>(err) << "\n";
@@ -219,7 +218,7 @@ int main(int argc, char** argv)
     // Enhancement happens in-place.
     auto enhanced = input.samples;
 
-    err = processor.process(enhanced.data(), enhanced.size());
+    err = enhancer.process(enhanced.data(), enhanced.size());
     if (err != aic::ErrorCode::Success)
     {
         std::cerr << "Processing failed with error: " << static_cast<int>(err) << "\n";

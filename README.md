@@ -19,7 +19,7 @@ set(AIC_SDK_ALLOW_DOWNLOAD ON CACHE BOOL "Allow C SDK download at configure time
 FetchContent_Declare(
     aic_sdk
     GIT_REPOSITORY https://github.com/ai-coustics/aic-sdk-cpp.git
-    GIT_TAG        0.26.0
+    GIT_TAG        0.27.0
     GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(aic_sdk)
@@ -54,19 +54,19 @@ int main() {
     // Load a model (download models at https://artifacts.ai-coustics.io/)
     auto model = aic::Model::create_from_file("path/to/model.aicmodel").take();
 
-    // Create processor with license key
-    auto processor = aic::Processor::create(model, license_key).take();
+    // Create enhancer with license key
+    auto enhancer = aic::Enhancer::create(model, license_key).take();
 
     // Get optimal configuration
     auto sample_rate = model.get_optimal_sample_rate();
     auto block_size = model.get_optimal_block_size(sample_rate);
 
-    // Initialize processor with optimal settings
-    processor.initialize(sample_rate, block_size, false);
+    // Initialize enhancer with optimal settings
+    enhancer.initialize(sample_rate, block_size, false);
 
     // Process audio (Mono only)
     std::vector<float> audio(block_size, 0.0f);
-    processor.process(audio.data(), audio.size());
+    enhancer.process(audio.data(), audio.size());
 
     // Cleanup happens in the destructors
     return 0;
@@ -79,7 +79,7 @@ int main() {
 
 Operations that create an object return a `Result<T>`, holding the value and an `ErrorCode`.
 Everything else returns an `ErrorCode` directly. Simple getters, such as
-`ProcessorContext::get_parameter`, cannot fail for a valid handle and return the value itself.
+`EnhancerContext::get_parameter`, cannot fail for a valid handle and return the value itself.
 The snippets below leave the checks out to stay readable, production code should not.
 
 Most codes report a programming mistake you fix once: `ErrorCode::NullPointer`,
@@ -89,7 +89,7 @@ configured `block_size`. The codes worth real handling are the license and autho
 Licensing and model type are checked when you create an object:
 
 ```cpp
-auto result = aic::Processor::create(model, license_key);
+auto result = aic::Enhancer::create(model, license_key);
 
 switch (result.error) {
     case aic::ErrorCode::Success:
@@ -111,7 +111,7 @@ switch (result.error) {
         break;
 }
 
-auto processor = result.take();
+auto enhancer = result.take();
 ```
 
 `Result<T>::ok()` is shorthand for `error == ErrorCode::Success`, and `take()` moves the value out,
@@ -126,7 +126,7 @@ if (!result.ok()) {
 auto model = result.take();
 ```
 
-`Processor::process`, `Vad::process`, and `Analyzer::analyze_buffered` return
+`Enhancer::process`, `Vad::process`, and `Analyzer::analyze_buffered` return
 `ErrorCode::ProcessingNotAllowed` when the SDK key was not authorized or usage reporting failed,
 usually a missing internet connection. This can appear mid-stream and not only at startup, so handle
 it where you process audio, not just during setup.
@@ -141,13 +141,18 @@ it where you process audio, not just during setup.
 | `ModelInvalid` | Model file is invalid or corrupted |
 | `ModelVersionUnsupported` | Model version not compatible with SDK |
 | `FilePathInvalid` | Path to model file is invalid |
-| `ModelTypeUnsupported` | Model type not supported by the requested API (e.g. a VAD model passed to a `Processor`) |
+| `ModelTypeUnsupported` | Model type not supported by the requested API (e.g. a VAD model passed to an `Enhancer`) |
 | `AudioConfigUnsupported` | Audio configuration not supported by model |
 | `AudioConfigMismatch` | Block size differs from the one given at initialization |
 | `NotInitialized` | `initialize` has not been called yet |
 | `ParameterOutOfRange` | Parameter value outside acceptable range |
-| `ProcessingNotAllowed` | SDK key was not authorized or usage reporting failed |
+| `ProcessingNotAllowed` | SDK key was not authorized, usage reporting failed or the session was terminated |
 | `TokenUpdateUnsupported` | In-place token update requires both original and new key to be JWTs |
+| `InvalidOperation` | The operation is not valid, check the documentation for valid usage |
+| `InternalError` | An internal SDK error occurred. This is a bug, consider reporting it |
+
+The [experimental APIs](#experimental-apis) can also return `NotReady`, `TooManyStreams`,
+`BackendUnsupported`, `DeviceUnavailable` and `DeviceOutOfMemory`.
 
 ### SDK Information
 
@@ -173,7 +178,7 @@ if (!result.ok()) {
 auto model = result.take();
 ```
 
-A single `Model` can be reused to create multiple processors, VADs, or analyzers, according to the
+A single `Model` can be reused to create multiple enhancers, VADs, or analyzers, according to the
 model type. Each of them keeps the underlying model data alive, so the `Model` may be destroyed
 first, in any order.
 
@@ -203,20 +208,20 @@ size_t optimal_block_size = model.get_optimal_block_size(48000);
 std::cout << "Optimal block size at 48kHz: " << optimal_block_size << "\n";
 ```
 
-### Configuring the Processor
+### Configuring the Enhancer
 
-Initialize the processor for the format you will feed it, either the model's optimal configuration
+Initialize the enhancer for the format you will feed it, either the model's optimal configuration
 (see [Model Information](#model-information)) for the lowest delay, or whatever your host delivers:
 
 ```cpp
-// Create processor with license key
-auto processor = aic::Processor::create(model, license_key).take();
+// Create enhancer with license key
+auto enhancer = aic::Enhancer::create(model, license_key).take();
 
 // Parameters: sample_rate, block_size, variable_block_size
-processor.initialize(sample_rate, block_size, false);
+enhancer.initialize(sample_rate, block_size, false);
 
 // Any supported configuration works, for example 480 samples at 48 kHz
-processor.initialize(48000, 480, false);
+enhancer.initialize(48000, 480, false);
 ```
 
 `variable_block_size` describes how your host delivers audio. Leave it `false` when every call
@@ -228,14 +233,14 @@ buffering and therefore more delay. Calls larger than `block_size` are always re
 The same flag exists on `Vad::initialize` and `Collector::initialize` and means the same thing
 there.
 
-`aic::ProcessorConfig` bundles the three values if you would rather pass them around as one object:
+`aic::AudioConfig` bundles the three values if you would rather pass them around as one object:
 
 ```cpp
-aic::ProcessorConfig config(sample_rate, block_size);  // variable_block_size defaults to false
-processor.initialize(config.sample_rate, config.block_size, config.variable_block_size);
+aic::AudioConfig config(sample_rate, block_size);  // variable_block_size defaults to false
+enhancer.initialize(config.sample_rate, config.block_size, config.variable_block_size);
 ```
 
-You can create multiple independent processors from the same enhancement model. Each processor
+You can create multiple independent enhancers from the same enhancement model. Each enhancer
 shares the underlying model data internally.
 
 ### Processing Audio
@@ -245,7 +250,7 @@ shares the underlying model data internally.
 std::vector<float> audio(block_size, 0.0f);
 
 // Process audio in-place
-processor.process(audio.data(), audio.size());
+enhancer.process(audio.data(), audio.size());
 ```
 
 For multichannel input, downmix to mono first:
@@ -256,42 +261,46 @@ for (size_t i = 0; i < block_size; ++i) {
     mono[i] = 0.5f * (left[i] + right[i]);
 }
 
-processor.process(mono.data(), mono.size());
+enhancer.process(mono.data(), mono.size());
 ```
 
-Or create one `Processor` per channel and call `process` once per channel with that channel's
+Or create one `Enhancer` per channel and call `process` once per channel with that channel's
 buffer.
 
-### Processor Context
+### Enhancer Context
 
-The processor context provides thread-safe access to processor control APIs:
+The enhancer context provides thread-safe access to enhancer control APIs:
 
 ```cpp
-// Create processor context for thread-safe control
-auto context = processor.create_context().take();
+// Create enhancer context for thread-safe control
+auto context = enhancer.create_context().take();
 
 // Get the delay applied to the audio in samples
 size_t delay = context.get_audio_delay();
 std::cout << "Audio delay: " << delay << " samples\n";
 
-// Reset processor state (clears internal buffers)
+// Request a reset of the enhancer state, applied before the next process call
 context.reset();
 
 // Set enhancement parameters
-context.set_parameter(aic::ProcessorParameter::EnhancementLevel, 0.8f);
-context.set_parameter(aic::ProcessorParameter::Bypass, 0.0f);
+context.set_parameter(aic::EnhancerParameter::EnhancementLevel, 0.8f);
+context.set_parameter(aic::EnhancerParameter::Bypass, 0.0f);
 
 // Get parameter values
-float level = context.get_parameter(aic::ProcessorParameter::EnhancementLevel);
+float level = context.get_parameter(aic::EnhancerParameter::EnhancementLevel);
 std::cout << "Enhancement level: " << level << "\n";
 ```
 
-The context may outlive the processor, and destroying it does not destroy the processor.
+The context may outlive the enhancer, and destroying it does not destroy the enhancer.
+
+`reset` does not wait for or cancel a `process` call running on another thread, which may still
+produce audio from before the reset. For a clean stream boundary, stop processing, reset, discard
+any queued output, and then resume.
 
 ### Voice Activity Detection (VAD)
 
 Standalone voice activity detection uses `aic::Vad` and a dedicated VAD model.
-Energy-based detection is also available from an enhancement processor (see below).
+Energy-based detection is also available from an `Enhancer` (see below).
 Enhancement models are rejected by `Vad::create` with `ErrorCode::ModelTypeUnsupported`.
 
 #### Creating and Initializing a VAD
@@ -343,7 +352,7 @@ probability per block, and a value above the threshold triggers a speech detecte
 
 #### Running the VAD
 
-Drive the VAD one mono block at a time, then read the prediction. Unlike `Processor::process`, the
+Drive the VAD one mono block at a time, then read the prediction. Unlike `Enhancer::process`, the
 input is read-only and is not modified:
 
 ```cpp
@@ -361,9 +370,9 @@ if (vad_context.is_speech_detected()) {
 float raw_probability = vad_context.get_raw_vad_probability();
 ```
 
-Reset clears the internal buffers and the published prediction. Call it when the audio stream is
-interrupted or when seeking, to prevent mispredictions from the previous content. The VAD stays
-initialized:
+Reset clears the published prediction immediately and requests a reset of the internal buffers
+before the next `Vad::process` call. Call it when the audio stream is interrupted or when seeking,
+to prevent mispredictions from the previous content. The VAD stays initialized:
 
 ```cpp
 vad_context.reset();
@@ -375,9 +384,9 @@ VAD, it just stops receiving new data.
 ### Combining Enhancement and Standalone VAD
 
 Enhancement and VAD are independent objects, each with its own model. Run them side by side and
-**feed the VAD the original input audio, not the processor's output.**
+**feed the VAD the original input audio, not the enhancer's output.**
 
-Create a `Vad` from a VAD model and a `Processor` from an enhancement model as shown above, each
+Create a `Vad` from a VAD model and an `Enhancer` from an enhancement model as shown above, each
 with its own context. Initialize both for the same sample rate and block size, the format your host
 delivers. The two models may report different optimal configurations, which does not prevent running
 them on a common one.
@@ -387,7 +396,7 @@ calling it first is all it takes to keep the VAD on the unprocessed signal:
 
 ```cpp
 vad.process(audio.data(), audio.size());        // reads the original input
-processor.process(audio.data(), audio.size());  // enhances it in-place
+enhancer.process(audio.data(), audio.size());  // enhances it in-place
 
 bool is_speech_detected = vad_context.is_speech_detected();
 ```
@@ -402,20 +411,19 @@ size_t audio_delay = proc_context.get_audio_delay();
 // The VAD prediction lags the same input by prediction_delay.
 ```
 
-Avoid chaining the two, meaning feeding the processor's output into the VAD. Enhancement is
+Avoid chaining the two, meaning feeding the enhancer's output into the VAD. Enhancement is
 designed to change the signal, so the VAD would be detecting speech in audio that no longer
 matches what its model expects, and the prediction would then lag the original input by
 `audio_delay + prediction_delay`.
 
 ### Energy-Based Voice Activity Detection
 
-An enhancement processor can detect speech using the energy of its enhanced
+An `Enhancer` can detect speech using the energy of its enhanced
 signal before output mixing. No separate VAD model or processing call is needed.
 
 ```cpp
-auto result = processor.create_energy_vad_context();
+auto result = enhancer.create_energy_vad_context();
 if (!result.ok()) {
-    // Includes ModelTypeUnsupported for processors without energy VAD support.
     return;
 }
 auto energy_vad = result.take();
@@ -423,26 +431,26 @@ energy_vad.set_parameter(aic::VadParameter::Sensitivity, 8.0f);
 energy_vad.set_parameter(aic::VadParameter::SpeechHoldDuration, 0.2f);
 energy_vad.set_parameter(aic::VadParameter::MinimumSpeechDuration, 0.1f);
 
-// Call for each mono block after initializing the processor.
-processor.process(audio.data(), audio.size());
+// Call for each mono block after initializing the enhancer.
+enhancer.process(audio.data(), audio.size());
 bool speech = energy_vad.is_speech_detected();
 size_t prediction_delay = energy_vad.get_prediction_delay();
 ```
 
 Energy VAD sensitivity ranges from **1.0 to 15.0**. Its energy threshold is `10 ^ (-sensitivity)`,
-so higher values detect lower-energy speech. The prediction delay equals the processor's audio
+so higher values detect lower-energy speech. The prediction delay equals the enhancer's audio
 delay; speech hold and minimum speech duration additionally affect decision timing.
 
 Creating a context keeps enhancement inference active during bypass and at zero enhancement
-level for the processor's remaining lifetime, even after all energy VAD contexts are destroyed.
-Contexts from the same processor share state and parameters. Their control and query methods
-are thread-safe and real-time safe; creating or destroying a context is not real-time safe.
-Do not use the processor concurrently while creating an energy VAD context.
+level for the enhancer's remaining lifetime, even after all energy VAD contexts are destroyed.
+Contexts from the same enhancer share state and parameters. Their control and query methods
+are thread-safe and real-time safe, and so are creating and destroying a context. Do not call
+`Enhancer::process` concurrently while creating an energy VAD context.
 
-`energy_vad.reset()` clears the speech decision and retains parameters without resetting the
-processor. Resetting the processor also resets energy VAD. A context can safely outlive the
-processor, but its prediction stops updating. Token refresh and session termination use the
-backing processor's APIs.
+`energy_vad.reset()` clears the speech decision immediately and retains parameters without
+resetting the enhancer. Resetting the enhancer also resets energy VAD. A context can safely outlive the
+enhancer, but its prediction stops updating. Token refresh and session termination use the
+backing enhancer's APIs.
 
 ### Working with the Analyzer
 
@@ -457,14 +465,14 @@ auto pair = aic::AnalyzerPair::create(analysis_model, license_key).take();
 auto collector = std::move(pair.collector);  // belongs in the audio thread
 auto analyzer = std::move(pair.analyzer);    // run on a separate thread
 
-// Initialize the collector, similar to the processor initialization
+// Initialize the collector, similar to the enhancer initialization
 collector.initialize(sample_rate, block_size, false);
 ```
 
 You can create multiple independent analyzer pairs from the same analysis model. Each analyzer
 shares the underlying model data internally.
 
-Buffer the audio with `Collector::buffer`, from your audio callback. Unlike `Processor::process`,
+Buffer the audio with `Collector::buffer`, from your audio callback. Unlike `Enhancer::process`,
 the input is read-only and is not modified:
 
 ```cpp
@@ -505,8 +513,8 @@ The `Collector` and `Analyzer` are independent and can be destroyed in any order
 ### JWT Token Refresh
 
 When your license key is a JWT, `update_bearer_token` swaps in a renewed token while audio
-processing continues uninterrupted. It is available on `ProcessorContext`, `VadContext` and
-`Analyzer`:
+processing continues uninterrupted. It is available on `EnhancerContext`, `VadContext` and
+`Analyzer`, and on the experimental `BatchEnhancer` and `HandoverDetectorContext`:
 
 ```cpp
 auto err = context.update_bearer_token(new_jwt_string);
@@ -521,21 +529,23 @@ no-op, so processing is never interrupted by a failed refresh.
 
 ### Session Termination
 
-Telemetry sessions are closed automatically when a `Processor`, `Vad` or `Analyzer` is destroyed.
+Telemetry sessions are closed automatically when an `Enhancer`, `Vad`, `Analyzer` or one of the
+experimental `BatchEnhancer` and `HandoverDetector` is destroyed.
 Call `terminate_session` to close one on demand during a lifecycle event, for example when the
 object's destruction may be delayed:
 
 ```cpp
-processor.terminate_session();
+enhancer.terminate_session();
 vad.terminate_session();
 analyzer.terminate_session();
 ```
 
-After termination the object is no longer allowed to process audio.
+After termination the object is no longer allowed to process audio, and processing cannot be
+restarted. Create a new object to process audio again.
 
 ### OpenTelemetry
 
-Pass an `OtelConfig` to `Processor::create` or `Vad::create` to enable telemetry for a specific
+Pass an `OtelConfig` to `Enhancer::create` or `Vad::create` to enable telemetry for a specific
 session:
 
 ```cpp
@@ -544,7 +554,7 @@ otel.enable = true;
 otel.session_id = "my-session-id";  // nullptr = auto-generate
 otel.export_interval_ms = 5000;     // 0 = default (60 000 ms)
 
-auto processor = aic::Processor::create(model, license_key, &otel).take();
+auto enhancer = aic::Enhancer::create(model, license_key, &otel).take();
 ```
 
 `OtelConfig` also has a constructor, so it can be brace-initialized instead:
@@ -553,12 +563,120 @@ auto processor = aic::Processor::create(model, license_key, &otel).take();
 Alternatively, pass `nullptr` (the default) and set `AIC_SDK_OTEL_ENABLE=1` in the environment to
 enable telemetry globally.
 
+## Experimental APIs
+
+> [!WARNING]
+> The experimental APIs may change or be removed.
+
+The experimental APIs are declared in a separate header and live in the `aic::experimental`
+namespace:
+
+```cpp
+#include "aic_experimental.hpp"
+```
+
+### Batch Enhancement
+
+`aic::experimental::BatchEnhancer` runs one enhancement model for many audio streams at once. Each
+`BatchEnhancerStream` submits one mono block at a time, `BatchEnhancer::run` processes everything
+submitted so far as one batch, and each stream then receives its enhanced block. This is more
+efficient than running one `Enhancer` per stream.
+
+`BatchEnhancer::create_cpu` runs the model on the CPU. `BatchEnhancer::create_cuda` runs it on an
+NVIDIA GPU and is available in the glibc Linux packages of the SDK only; elsewhere it returns
+`ErrorCode::BackendUnsupported`. The CUDA driver, cuBLAS and cuDNN are loaded at runtime and need
+CUDA 13.0 or newer (driver R580+). `ErrorCode::DeviceUnavailable` means that no usable GPU, driver
+or library was found.
+
+```cpp
+namespace aicx = aic::experimental;
+
+// Room for up to 8 streams, each submitting blocks of up to 10 ms.
+auto enhancer = aicx::BatchEnhancer::create_cpu(model, 8, 10.0f, license_key).take();
+
+// Each stream has its own audio configuration, parameters and processing state.
+auto stream = enhancer.create_stream().take();
+stream.initialize(sample_rate, block_size, false);
+auto stream_context = stream.create_context().take();
+stream_context.set_parameter(aic::EnhancerParameter::EnhancementLevel, 0.8f);
+```
+
+The enhancer pre-allocates memory for the given number of streams and block length. The block
+length is rounded up to whole model hops; `get_max_audio_duration_ms_per_stream` reports the
+effective limit. Creating more streams than allowed returns `ErrorCode::TooManyStreams`.
+
+Submitting copies the block and returns right away. The completion callback is called exactly once
+for every accepted block, usually on the thread running `BatchEnhancer::run`, but possibly on any
+thread, including inside `submit`. Callbacks are plain function pointers with a `void*` user data
+argument. They must be short, must not block, must not throw and must not call SDK functions:
+
+```cpp
+static void on_block_done(void* user_data)
+{
+    static_cast<std::atomic<bool>*>(user_data)->store(true);
+}
+
+// Audio thread: submit a block. The next block can be submitted once this one was received.
+std::atomic<bool> done(false);
+stream.submit(audio.data(), audio.size(), on_block_done, &done);
+
+// Processing thread: run the model on everything submitted so far.
+enhancer.run();
+
+// Audio thread: collect the enhanced block. ErrorCode::NotReady means "try again later".
+stream.receive(audio.data(), audio.size());
+```
+
+`run` is not meant for audio threads; call it from a dedicated processing thread at a cadence of
+your choice. Running more often with smaller batches reduces latency, running less often with larger
+batches increases throughput. `BatchEnhancer::register_all_submitted_callback` registers a
+one-shot callback that signals when every initialized stream has a block queued, a good moment to
+call `run`. Blocks shorter than the model's input, which a stream with a variable block size can
+submit, are ready right away without `run` and do not count as queued.
+
+Streams can be destroyed before or after their enhancer. Once the enhancer has been destroyed or
+its session terminated, queued blocks are completed with `ErrorCode::ProcessingNotAllowed` and
+received as the delayed dry signal, and further submissions are rejected.
+
+### Handover Detection
+
+`aic::experimental::HandoverDetector` predicts conversational turn handovers from streaming audio.
+It works like the standalone `Vad`: it needs a dedicated handover model, its own initialization and
+its own process call, and it never modifies the audio. Read its predictions through a context:
+
+```cpp
+namespace aicx = aic::experimental;
+
+auto handover_model = aic::Model::create_from_file("path/to/handover-model.aicmodel").take();
+auto detector = aicx::HandoverDetector::create(handover_model, license_key).take();
+
+auto sample_rate = handover_model.get_optimal_sample_rate();
+auto block_size = handover_model.get_optimal_block_size(sample_rate);
+detector.initialize(sample_rate, block_size, false);
+
+auto context = detector.create_context().take();
+context.set_parameter(aicx::HandoverDetectorParameter::Threshold, 0.8f);
+
+// For each mono block:
+detector.process(audio.data(), audio.size());
+if (context.is_handover_detected()) {
+    // The other party may take the turn now.
+}
+float probability = context.get_raw_handover_probability();
+```
+
+`is_handover_detected` consumes the detection: it reports `true` once for any number of handovers
+detected since the last read, and `false` afterwards until a new handover is detected. Contexts
+created from the same detector compete for the same detection. `get_raw_handover_probability`
+returns the model's last raw prediction, without thresholding or duration checks.
+
 ## Examples
 
 See the [`example/enhancement.cpp`](example/enhancement.cpp), [`example/vad.cpp`](example/vad.cpp)
 and [`example/analyzer.cpp`](example/analyzer.cpp) files for complete working examples. Enhancement,
 VAD and analysis are separate objects with separate models, so each has its own self-contained
-example.
+example. [`example/batch_enhancer.cpp`](example/batch_enhancer.cpp) and
+[`example/handover_detector.cpp`](example/handover_detector.cpp) show the experimental APIs.
 
 Set your license key in an environment variable:
 
@@ -566,7 +684,7 @@ Set your license key in an environment variable:
 export AIC_SDK_LICENSE="your_license_key_here"
 ```
 
-Build all three examples:
+Build all examples:
 
 ```sh
 cmake -B build ./example
@@ -591,9 +709,24 @@ Run the analyzer example with a dedicated analysis model:
 ./build/aic-sdk-analyzer path/to/analysis-model.aicmodel
 ```
 
+Run the experimental batch enhancer example with an enhancement or bypass model. Add `cuda` to run
+the model on an NVIDIA GPU:
+
+```sh
+./build/aic-sdk-batch-enhancer path/to/model.aicmodel
+./build/aic-sdk-batch-enhancer path/to/model.aicmodel cuda
+```
+
+Run the experimental handover detector example with a dedicated handover model:
+
+```sh
+./build/aic-sdk-handover-detector path/to/handover-model.aicmodel
+```
+
 **Note:** Each example rejects the other examples' model types with
-`ErrorCode::ModelTypeUnsupported`. The standalone VAD example requires a dedicated VAD model, and
-analysis requires a dedicated analysis model. Energy VAD uses an enhancement processor.
+`ErrorCode::ModelTypeUnsupported`. The standalone VAD example requires a dedicated VAD model,
+analysis requires a dedicated analysis model, and handover detection a dedicated handover model.
+Energy VAD uses an enhancement model through an `Enhancer`.
 
 ## Compatibility
 
@@ -602,7 +735,8 @@ The wrapper is fully C++11 compatible. On Linux, you will need at least GLIBC 2.
 ## Documentation
 
 - **Full Documentation**: [docs.ai-coustics.com](https://docs.ai-coustics.com)
-- **C++ API Reference**: See the [header file](include/aic.hpp) for detailed API documentation
+- **C++ API Reference**: See the header files [`aic.hpp`](include/aic.hpp) and
+  [`aic_experimental.hpp`](include/aic_experimental.hpp) for detailed API documentation
 - **Available Models**: [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io)
 
 ## License
