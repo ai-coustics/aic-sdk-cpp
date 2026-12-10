@@ -1,28 +1,11 @@
 #include "aic.hpp"
 
-extern "C" void aic_set_sdk_wrapper_id(uint32_t id);
+#include "internal.hpp"
 
 namespace aic
 {
-namespace
-{
 
-// Converts the wrapper's OtelConfig to the C struct. Returns nullptr when no config was provided,
-// which lets the SDK fall back to the runtime environment.
-const ::AicOtelConfig* to_c_otel_config(const OtelConfig* otel_config, ::AicOtelConfig& storage)
-{
-    if (!otel_config)
-    {
-        return nullptr;
-    }
-
-    storage.enable             = otel_config->enable;
-    storage.session_id         = otel_config->session_id;
-    storage.export_interval_ms = otel_config->export_interval_ms;
-    return &storage;
-}
-
-} // namespace
+using internal::to_c_otel_config;
 
 Result<Model> Model::create_from_file(const std::string& file_path)
 {
@@ -50,45 +33,44 @@ Result<Model> Model::create_from_buffer(const uint8_t* buffer, size_t buffer_len
     return Result<Model>(Model(), static_cast<ErrorCode>(static_cast<int>(rc)));
 }
 
-Result<Processor> Processor::create(const Model&       model,
-                                    const std::string& license_key,
-                                    const OtelConfig*  otel_config)
+Result<Enhancer> Enhancer::create(const Model&       model,
+                                  const std::string& license_key,
+                                  const OtelConfig*  otel_config)
 {
-    aic_set_sdk_wrapper_id(1);
+    internal::set_sdk_wrapper_id();
 
     ::AicOtelConfig        c_otel{};
     const ::AicOtelConfig* c_otel_ptr = to_c_otel_config(otel_config, c_otel);
 
-    ::AicProcessor* raw_processor = nullptr;
-    ::AicErrorCode  rc =
-        aic_processor_create(&raw_processor, model.model_, license_key.c_str(), c_otel_ptr);
+    ::AicEnhancer* raw_enhancer = nullptr;
+    ::AicErrorCode rc =
+        aic_enhancer_create(&raw_enhancer, model.model_, license_key.c_str(), c_otel_ptr);
 
     if (rc == AIC_ERROR_CODE_SUCCESS)
     {
-        return Result<Processor>(Processor(raw_processor), ErrorCode::Success);
+        return Result<Enhancer>(Enhancer(raw_enhancer), ErrorCode::Success);
     }
 
-    return Result<Processor>(Processor(), static_cast<ErrorCode>(static_cast<int>(rc)));
+    return Result<Enhancer>(Enhancer(), static_cast<ErrorCode>(static_cast<int>(rc)));
 }
 
-Result<ProcessorContext> Processor::create_context() const
+Result<EnhancerContext> Enhancer::create_context() const
 {
-    ::AicProcessorContext* raw_context = nullptr;
-    ::AicErrorCode         rc          = aic_processor_context_create(&raw_context, processor_);
+    ::AicEnhancerContext* raw_context = nullptr;
+    ::AicErrorCode        rc          = aic_enhancer_context_create(&raw_context, enhancer_);
 
     if (rc == AIC_ERROR_CODE_SUCCESS)
     {
-        return Result<ProcessorContext>(ProcessorContext(raw_context), ErrorCode::Success);
+        return Result<EnhancerContext>(EnhancerContext(raw_context), ErrorCode::Success);
     }
 
-    return Result<ProcessorContext>(ProcessorContext(),
-                                    static_cast<ErrorCode>(static_cast<int>(rc)));
+    return Result<EnhancerContext>(EnhancerContext(), static_cast<ErrorCode>(static_cast<int>(rc)));
 }
 
-Result<EnergyVadContext> Processor::create_energy_vad_context() const
+Result<EnergyVadContext> Enhancer::create_energy_vad_context() const
 {
     ::AicEnergyVadContext* raw_context = nullptr;
-    ::AicErrorCode rc = aic_energy_vad_context_create(&raw_context, processor_);
+    ::AicErrorCode rc = aic_energy_vad_context_create(&raw_context, enhancer_);
 
     if (rc == AIC_ERROR_CODE_SUCCESS)
     {
@@ -102,7 +84,7 @@ Result<EnergyVadContext> Processor::create_energy_vad_context() const
 Result<Vad> Vad::create(const Model& model, const std::string& license_key,
                         const OtelConfig* otel_config)
 {
-    aic_set_sdk_wrapper_id(1);
+    internal::set_sdk_wrapper_id();
 
     ::AicOtelConfig        c_otel{};
     const ::AicOtelConfig* c_otel_ptr = to_c_otel_config(otel_config, c_otel);
@@ -133,7 +115,7 @@ Result<VadContext> Vad::create_context() const
 
 Result<AnalyzerPair> AnalyzerPair::create(const Model& model, const std::string& license_key)
 {
-    aic_set_sdk_wrapper_id(1);
+    internal::set_sdk_wrapper_id();
 
     ::AicCollector* raw_collector = nullptr;
     ::AicAnalyzer*  raw_analyzer  = nullptr;

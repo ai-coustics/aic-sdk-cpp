@@ -1,6 +1,6 @@
 // Speech enhancement example.
 //
-// Loads an enhancement or bypass model, runs one mono block through a Processor, and exercises
+// Loads an enhancement or bypass model, runs one mono block through an Enhancer, and exercises
 // the thread-safe control APIs on its context.
 //
 // Voice activity detection is a separate object with its own model; see vad.cpp.
@@ -67,23 +67,23 @@ int main(int argc, char** argv)
     }
     auto model = model_result.take();
 
-    // The processor accepts enhancement and bypass models. A VAD or analysis model is rejected
+    // The enhancer accepts enhancement and bypass models. A VAD or analysis model is rejected
     // with ErrorCode::ModelTypeUnsupported.
-    auto processor_result = aic::Processor::create(model, license_key);
-    if (!processor_result.ok())
+    auto enhancer_result = aic::Enhancer::create(model, license_key);
+    if (!enhancer_result.ok())
     {
-        if (processor_result.error == aic::ErrorCode::ModelTypeUnsupported)
+        if (enhancer_result.error == aic::ErrorCode::ModelTypeUnsupported)
         {
             std::cerr << "Model is not an enhancement or bypass model\n";
         }
-        else if (!print_error(processor_result.error))
+        else if (!print_error(enhancer_result.error))
         {
-            std::cerr << "Processor creation failed with error: "
-                      << static_cast<int>(processor_result.error) << "\n";
+            std::cerr << "Enhancer creation failed with error: "
+                      << static_cast<int>(enhancer_result.error) << "\n";
         }
         return 1;
     }
-    auto processor = processor_result.take();
+    auto enhancer = enhancer_result.take();
 
     // Every model runs at any supported sample rate and block size. The model's own configuration
     // avoids internal resampling and buffering, and therefore gives the lowest delay.
@@ -92,19 +92,18 @@ int main(int argc, char** argv)
     std::cout << "Optimal sample rate: " << sample_rate << " Hz\n";
     std::cout << "Optimal block size: " << block_size << "\n";
 
-    auto err = processor.initialize(sample_rate, block_size, false);
+    auto err = enhancer.initialize(sample_rate, block_size, false);
     if (err != aic::ErrorCode::Success)
     {
-        std::cerr << "Processor initialization failed with error: " << static_cast<int>(err)
-                  << "\n";
+        std::cerr << "Enhancer initialization failed with error: " << static_cast<int>(err) << "\n";
         return 1;
     }
 
     // All audio APIs are mono. Downmix multichannel audio before processing, or create one
-    // processor per channel.
+    // enhancer per channel.
     auto audio = std::vector<float>(block_size, 0.0f);
 
-    err = processor.process(audio.data(), audio.size());
+    err = enhancer.process(audio.data(), audio.size());
     if (err != aic::ErrorCode::Success)
     {
         if (!print_error(err))
@@ -116,10 +115,10 @@ int main(int argc, char** argv)
     std::cout << "Audio processing succeeded\n";
 
     // The context carries the thread-safe control APIs and can be used while audio is running.
-    auto context_result = processor.create_context();
+    auto context_result = enhancer.create_context();
     if (!context_result.ok())
     {
-        std::cerr << "Processor context creation failed with error: "
+        std::cerr << "Enhancer context creation failed with error: "
                   << static_cast<int>(context_result.error) << "\n";
         return 1;
     }
@@ -127,14 +126,14 @@ int main(int argc, char** argv)
 
     if (context.reset() == aic::ErrorCode::Success)
     {
-        std::cout << "Processor reset succeeded\n";
+        std::cout << "Enhancer reset succeeded\n";
     }
 
-    if (context.set_parameter(aic::ProcessorParameter::EnhancementLevel, 0.7f) ==
+    if (context.set_parameter(aic::EnhancerParameter::EnhancementLevel, 0.7f) ==
         aic::ErrorCode::Success)
     {
         std::cout << "Enhancement level: "
-                  << context.get_parameter(aic::ProcessorParameter::EnhancementLevel) << "\n";
+                  << context.get_parameter(aic::EnhancerParameter::EnhancementLevel) << "\n";
     }
 
     // How many samples the enhanced audio lags its input by.

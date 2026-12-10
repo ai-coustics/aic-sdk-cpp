@@ -26,19 +26,23 @@ else()
     FetchContent_Declare(
         aic_sdk
         GIT_REPOSITORY https://github.com/ai-coustics/aic-sdk-cpp.git
-        GIT_TAG        0.26.0
+        GIT_TAG        0.27.0
         GIT_SHALLOW    TRUE
     )
     FetchContent_MakeAvailable(aic_sdk)
 endif()
 
 # One executable per example. Enhancement, VAD and analysis are separate objects with separate
-# models, so each gets its own self-contained example.
+# models, so each gets its own self-contained example. The batch enhancer and handover detector
+# examples use the experimental API.
 add_executable(aic-sdk-enhancement enhancement.cpp)
 add_executable(aic-sdk-vad vad.cpp)
 add_executable(aic-sdk-analyzer analyzer.cpp)
+add_executable(aic-sdk-batch-enhancer batch_enhancer.cpp)
+add_executable(aic-sdk-handover-detector handover_detector.cpp)
 
-foreach(example aic-sdk-enhancement aic-sdk-vad aic-sdk-analyzer)
+foreach(example aic-sdk-enhancement aic-sdk-vad aic-sdk-analyzer aic-sdk-batch-enhancer
+                aic-sdk-handover-detector)
     # Link against the SDK
     target_link_libraries(${example} PRIVATE aic-sdk)
 
