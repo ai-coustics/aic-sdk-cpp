@@ -591,6 +591,10 @@ or library was found.
 ```cpp
 namespace aicx = aic::experimental;
 
+// Data used by callbacks (see below) is declared first, so that it outlives the enhancer and the
+// stream, whose destructors call pending callbacks.
+std::atomic<bool> done(false);
+
 // Room for up to 8 streams, each submitting blocks of up to 10 ms.
 auto enhancer = aicx::BatchEnhancer::create_cpu(model, 8, 10.0f, license_key).take();
 
@@ -619,7 +623,6 @@ static void on_block_done(void* user_data)
 }
 
 // Audio thread: submit a block. The next block can be submitted once this one was received.
-std::atomic<bool> done(false);
 stream.submit(audio.data(), audio.size(), on_block_done, &done);
 
 // Processing thread: run the model on everything submitted so far.
