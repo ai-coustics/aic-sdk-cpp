@@ -608,7 +608,9 @@ effective limit. Creating more streams than allowed returns `ErrorCode::TooManyS
 Submitting copies the block and returns right away. The completion callback is called exactly once
 for every accepted block, usually on the thread running `BatchEnhancer::run`, but possibly on any
 thread, including inside `submit`. Callbacks are plain function pointers with a `void*` user data
-argument. They must be short, must not block, must not throw and must not call SDK functions:
+argument. They must be short, must not block, must not throw and must not call SDK functions. The
+user data must stay valid until the callback has been called. Destroying a stream or the enhancer
+calls its pending callbacks, so the user data must outlive both, also on error paths:
 
 ```cpp
 static void on_block_done(void* user_data)

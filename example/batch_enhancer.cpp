@@ -108,6 +108,12 @@ int main(int argc, char** argv)
     const size_t num_streams         = 2;
     const float  max_block_length_ms = 1000.0f * block_size / sample_rate;
 
+    // Data used by callbacks must stay alive until they have been called. Destroying a stream
+    // or the enhancer calls pending callbacks, so this is declared before them and outlives them,
+    // also when returning early on an error.
+    std::atomic<bool> all_submitted(false);
+    std::atomic<int>  completed(0);
+
     auto enhancer_result =
         use_cuda
             ? aicx::BatchEnhancer::create_cuda(model, num_streams, max_block_length_ms, license_key)
@@ -178,8 +184,10 @@ int main(int argc, char** argv)
     for (int block = 0; block < num_blocks; ++block)
     {
         // Ask to be notified once every stream has a block queued. The callback is consumed when
-        // called, so it is registered again for each round.
-        std::atomic<bool> all_submitted(false);
+        // called, so it is registered again for each round. All callbacks of the previous round
+        // have been called, so the flags can be reset.
+        all_submitted.store(false);
+        completed.store(0);
         auto err = enhancer.register_all_submitted_callback(on_all_submitted, &all_submitted);
         if (err != aic::ErrorCode::Success)
         {
@@ -190,7 +198,6 @@ int main(int argc, char** argv)
 
         // Each stream submits one block. The block is copied, so the buffer can be reused right
         // away. The completion callback is called exactly once for every accepted block.
-        std::atomic<int> completed(0);
         for (size_t i = 0; i < num_streams; ++i)
         {
             err = streams[i].submit(audio[i].data(), audio[i].size(), on_block_done, &completed);
@@ -238,7 +245,6 @@ int main(int argc, char** argv)
         }
 
         // run processed every block on this thread and called each block's completion callback.
-        // Data used by a callback, here the counter, must stay alive until it has been called.
         if (completed.load() != static_cast<int>(num_streams))
         {
             std::cerr << "Expected one completion callback per stream\n";

@@ -180,6 +180,10 @@ void compare(const aic::Model& model, const std::string& license, const std::vec
 void single_threaded_matches_enhancers(const aic::Model& model, const std::string& license,
                                        const std::vector<float>& signal)
 {
+    // Callback state is declared before the SDK objects, whose destructors call pending callbacks,
+    // so that it stays alive when a failed check throws.
+    std::atomic<int> completed(0);
+
     auto enhancer = take(aicx::BatchEnhancer::create_cpu(model, kNumStreams, kMaxBlockMs, license),
                          "create_cpu");
     std::vector<aicx::BatchEnhancerStream>        streams;
@@ -190,8 +194,8 @@ void single_threaded_matches_enhancers(const aic::Model& model, const std::strin
     for (size_t index = 0; index < kBlocks; ++index)
     {
         // Blocks shorter than the model's input, which the variable-size stream submits, are
-        // ready immediately and need no run.
-        std::atomic<int>                completed(0);
+        // ready immediately and need no run. All callbacks of the previous round were called.
+        completed.store(0);
         std::vector<std::vector<float>> blocks;
         for (size_t s = 0; s < kNumStreams; ++s)
         {
@@ -365,6 +369,14 @@ void limits_and_misuse(const aic::Model& model, const std::string& license)
     const size_t   block_size  = model.get_optimal_block_size(sample_rate);
     const float    hop_ms      = 1000.0f * block_size / sample_rate;
 
+    // Callback state is declared before the SDK objects, whose destructors call pending callbacks,
+    // so that it stays alive when a failed check throws.
+    std::atomic<int> completed(0);
+    std::atomic<int> replaced(0);
+    std::atomic<int> replacement(0);
+    std::atomic<int> both_submitted(0);
+    std::atomic<int> all_submitted(0);
+
     // The requested duration is rounded up to whole model hops.
     const float requested = 1.5f * hop_ms;
     auto        enhancer =
@@ -380,7 +392,6 @@ void limits_and_misuse(const aic::Model& model, const std::string& license)
     expect(enhancer.create_stream().error, aic::ErrorCode::TooManyStreams, "Third stream");
 
     std::vector<float> audio(block_size, 0.1f);
-    std::atomic<int>   completed(0);
     expect(first.submit(audio.data(), audio.size(), count_call, &completed),
            aic::ErrorCode::NotInitialized, "Submit before initialize");
 
@@ -413,8 +424,6 @@ void limits_and_misuse(const aic::Model& model, const std::string& license)
     check(first.receive(audio.data(), audio.size()), "receive");
 
     // A pending all-submitted callback is called when it is replaced.
-    std::atomic<int> replaced(0);
-    std::atomic<int> replacement(0);
     check(second.initialize(sample_rate, block_size, false), "Second stream initialize");
     check(enhancer.register_all_submitted_callback(count_call, &replaced), "First registration");
     require(replaced.load() == 0, "No stream has submitted yet");
@@ -426,7 +435,6 @@ void limits_and_misuse(const aic::Model& model, const std::string& license)
     require(replacement.load() == 0, "A rejected registration must not replace the callback");
 
     // The all-submitted callback is called by the submission that completes the set.
-    std::atomic<int> both_submitted(0);
     check(enhancer.register_all_submitted_callback(count_call, &both_submitted), "Registration");
     require(replacement.load() == 1, "A replaced callback must be called");
     check(first.submit(audio.data(), audio.size(), count_call, &completed), "First submit");
@@ -439,7 +447,6 @@ void limits_and_misuse(const aic::Model& model, const std::string& license)
     require(completed.load() == 3, "Every accepted block's callback must be called once");
 
     // Termination completes queued blocks with the dry signal and rejects further submissions.
-    std::atomic<int> all_submitted(0);
     check(enhancer.register_all_submitted_callback(count_call, &all_submitted), "Registration");
     check(first.submit(audio.data(), audio.size(), count_call, &completed), "submit");
     check(enhancer.terminate_session(), "terminate_session");
