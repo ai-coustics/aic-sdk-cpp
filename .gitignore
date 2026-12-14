@@ -1,4 +1,2 @@
-**/build
-**/.cache
-**/build-test
-**/build-shared
+build*/
+.cache/
