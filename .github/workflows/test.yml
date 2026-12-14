@@ -152,3 +152,33 @@ jobs:
         run: |
           $env:PATH = "$PWD\build-shared\_deps\aic_sdk_c-src\lib;$env:PATH"
           .\build-shared\Debug\aic-sdk-enhancement.exe $env:AIC_ENHANCEMENT_MODEL
+
+      # BUILD_SHARED_LIBS turns the C++ wrapper into a shared library with the static C SDK linked
+      # into it. The batch enhancer example also calls the C API through inline header functions,
+      # which must resolve to the copy inside the wrapper.
+      - name: Configure Examples (shared wrapper)
+        run: cmake -B build-shared-libs ./example -DBUILD_SHARED_LIBS=ON
+
+      - name: Build Examples (shared wrapper)
+        run: cmake --build build-shared-libs -j
+
+      - name: Run Enhancement Example, shared wrapper (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ./build-shared-libs/aic-sdk-enhancement "$AIC_ENHANCEMENT_MODEL"
+
+      - name: Run Batch Enhancer Example, shared wrapper (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ./build-shared-libs/aic-sdk-batch-enhancer "$AIC_ENHANCEMENT_MODEL"
+
+      # Windows has no RPATH, so put the directory holding aic-sdk.dll on PATH.
+      - name: Run Enhancement Example, shared wrapper (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $env:PATH = "$PWD\build-shared-libs\aic_sdk\Debug;$env:PATH"
+          .\build-shared-libs\Debug\aic-sdk-enhancement.exe $env:AIC_ENHANCEMENT_MODEL
+
+      - name: Run Batch Enhancer Example, shared wrapper (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $env:PATH = "$PWD\build-shared-libs\aic_sdk\Debug;$env:PATH"
+          .\build-shared-libs\Debug\aic-sdk-batch-enhancer.exe $env:AIC_ENHANCEMENT_MODEL

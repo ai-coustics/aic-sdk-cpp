@@ -4,6 +4,14 @@ project(aic-sdk-cpp VERSION 0.27.0 LANGUAGES C CXX)
 option(AIC_SDK_ALLOW_DOWNLOAD "Allow C SDK download at configure time" OFF)
 option(AIC_SDK_USE_STATIC "Link against static aic C SDK" ON)
 
+# BUILD_SHARED_LIBS makes the C++ wrapper a shared library with the static C SDK linked into it. A
+# shared wrapper on top of the shared C SDK only adds a second library to ship, so it is rejected.
+if(BUILD_SHARED_LIBS AND NOT AIC_SDK_USE_STATIC)
+    message(FATAL_ERROR
+        "BUILD_SHARED_LIBS=ON requires AIC_SDK_USE_STATIC=ON: a shared aic-sdk library contains\n"
+        "the C SDK. To link the shared C SDK, build aic-sdk as a static library instead.")
+endif()
+
 # -------- SDK Platform Configuration --------
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/checksum.txt" AIC_SDK_CHECKSUMS)
 
@@ -165,7 +173,31 @@ endif()
 # -------- C++ wrapper --------
 add_library(aic-sdk src/aic.cpp src/aic_experimental.cpp)
 
-target_link_libraries(aic-sdk PUBLIC aic_c)
+if(BUILD_SHARED_LIBS)
+    # The C SDK is linked into the shared wrapper, and consumers must use that copy: the inline
+    # functions in our headers call the C API directly, and a second copy linked into the consumer
+    # would not share state with the first. So link it privately, but keep its headers public.
+    target_link_libraries(aic-sdk PRIVATE aic_c)
+    target_include_directories(aic-sdk PUBLIC $<BUILD_INTERFACE:${AIC_C_INCLUDE_DIR}>)
+
+    # Linux and macOS export every global symbol, the C API included. A Windows DLL exports only
+    # what it is told to: our own functions, and the C API, whose names are read from its headers.
+    if(WIN32)
+        set_target_properties(aic-sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+        file(STRINGS "${AIC_C_INCLUDE_DIR}/aic.h" _aic_decls REGEX "aic_[a-z0-9_]+\\(")
+        file(STRINGS "${AIC_C_INCLUDE_DIR}/aic_experimental.h" _aic_exp_decls
+             REGEX "aic_[a-z0-9_]+\\(")
+        string(REGEX MATCHALL "aic_[a-z0-9_]+\\(" _aic_functions "${_aic_decls};${_aic_exp_decls}")
+        list(REMOVE_DUPLICATES _aic_functions)
+        foreach(_aic_function ${_aic_functions})
+            string(REPLACE "(" "" _aic_function "${_aic_function}")
+            target_link_options(aic-sdk PRIVATE "/EXPORT:${_aic_function}")
+        endforeach()
+    endif()
+else()
+    target_link_libraries(aic-sdk PUBLIC aic_c)
+endif()
 target_include_directories(aic-sdk PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
