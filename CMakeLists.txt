@@ -4,12 +4,14 @@ project(aic-sdk-cpp VERSION 0.27.0 LANGUAGES C CXX)
 option(AIC_SDK_ALLOW_DOWNLOAD "Allow C SDK download at configure time" OFF)
 option(AIC_SDK_USE_STATIC "Link against static aic C SDK" ON)
 
-# BUILD_SHARED_LIBS makes the C++ wrapper a shared library with the static C SDK linked into it. A
-# shared wrapper on top of the shared C SDK only adds a second library to ship, so it is rejected.
+# BUILD_SHARED_LIBS builds the C++ wrapper as a shared library. That is supported with the static
+# C SDK, which is then linked into it. A shared wrapper on top of the shared C SDK is not a useful
+# combination and is not tested, so it is rejected.
 if(BUILD_SHARED_LIBS AND NOT AIC_SDK_USE_STATIC)
     message(FATAL_ERROR
-        "BUILD_SHARED_LIBS=ON requires AIC_SDK_USE_STATIC=ON: a shared aic-sdk library contains\n"
-        "the C SDK. To link the shared C SDK, build aic-sdk as a static library instead.")
+        "Building aic-sdk as a shared library (BUILD_SHARED_LIBS=ON) is only supported with the "
+        "static C SDK (AIC_SDK_USE_STATIC=ON). To use the shared C SDK, build aic-sdk as a static "
+        "library (BUILD_SHARED_LIBS=OFF).")
 endif()
 
 # -------- SDK Platform Configuration --------
@@ -174,14 +176,16 @@ endif()
 add_library(aic-sdk src/aic.cpp src/aic_experimental.cpp)
 
 if(BUILD_SHARED_LIBS)
-    # The C SDK is linked into the shared wrapper, and consumers must use that copy: the inline
-    # functions in our headers call the C API directly, and a second copy linked into the consumer
-    # would not share state with the first. So link it privately, but keep its headers public.
+    # The static C SDK is linked into the shared wrapper. The inline functions in our headers call
+    # the C API directly, so consumers must get it from the wrapper as well. If the C SDK were also
+    # linked into the consumer, Windows would give the consumer its own copy. So link it privately,
+    # but keep its headers public.
     target_link_libraries(aic-sdk PRIVATE aic_c)
     target_include_directories(aic-sdk PUBLIC $<BUILD_INTERFACE:${AIC_C_INCLUDE_DIR}>)
 
-    # Linux and macOS export every global symbol, the C API included. A Windows DLL exports only
-    # what it is told to: our own functions, and the C API, whose names are read from its headers.
+    # On Linux the C API linked into the shared wrapper is exported along with the wrapper's own
+    # symbols. A Windows DLL exports only what it is told to: our own functions, and the C API,
+    # whose names are read from its headers.
     if(WIN32)
         set_target_properties(aic-sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
