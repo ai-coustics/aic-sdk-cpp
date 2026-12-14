@@ -67,7 +67,7 @@ int main(int argc, char** argv)
                   << "\n";
         return 1;
     }
-    auto model = model_result.take();
+    const auto model = model_result.take();
 
     // Only dedicated VAD models are accepted. Enhancement models are rejected with
     // ErrorCode::ModelTypeUnsupported; there is no energy-based VAD any more.

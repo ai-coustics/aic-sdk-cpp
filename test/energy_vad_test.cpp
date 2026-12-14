@@ -38,7 +38,7 @@ int main(int argc, char** argv)
         require(license && *license, "Set AIC_SDK_LICENSE to run this test");
         auto model_result = aic::Model::create_from_file(argv[1]);
         check(model_result.error);
-        auto            model = model_result.take();
+        const auto      model = model_result.take();
         aic_test::Audio input;
         require(aic_test::load_mono_wav(argv[2], input), "Could not load audio fixture");
 

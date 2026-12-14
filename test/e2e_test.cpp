@@ -179,7 +179,7 @@ int main(int argc, char** argv)
                   << "\n";
         return 1;
     }
-    auto model = model_result.take();
+    const auto model = model_result.take();
     std::cout << "Model: " << model.get_id() << "\n";
 
     auto enhancer_result = aic::Enhancer::create(model, license_key);
