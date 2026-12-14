@@ -131,3 +131,24 @@ jobs:
       # -C Debug is required by multi-config generators and ignored by single-config ones.
       - name: Run Tests
         run: ctest --test-dir build-test -C Debug --output-on-failure
+
+      # Everything above links the static C SDK. The shared library is a different set of
+      # artifacts, reached through a different import library on Windows, so build and run one
+      # example against it as well.
+      - name: Configure Examples (shared)
+        run: cmake -B build-shared ./example -DAIC_SDK_USE_STATIC=OFF
+
+      - name: Build Examples (shared)
+        run: cmake --build build-shared -j
+
+      - name: Run Enhancement Example, shared (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ./build-shared/aic-sdk-enhancement "$AIC_ENHANCEMENT_MODEL"
+
+      # Windows has no RPATH, so put the directory holding aic.dll on PATH. Elsewhere CMake points
+      # the RPATH at the imported library.
+      - name: Run Enhancement Example, shared (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $env:PATH = "$PWD\build-shared\_deps\aic_sdk_c-src\lib;$env:PATH"
+          .\build-shared\Debug\aic-sdk-enhancement.exe $env:AIC_ENHANCEMENT_MODEL
