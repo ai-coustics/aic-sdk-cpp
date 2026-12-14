@@ -8,9 +8,8 @@ option(AIC_SDK_USE_STATIC "Link against static aic C SDK" ON)
 # is not tested, so it is rejected.
 if(BUILD_SHARED_LIBS AND NOT AIC_SDK_USE_STATIC)
     message(FATAL_ERROR
-        "Building aic-sdk as a shared library (BUILD_SHARED_LIBS=ON) is only supported with the "
-        "static C SDK (AIC_SDK_USE_STATIC=ON). To use the shared C SDK, build aic-sdk as a static "
-        "library (BUILD_SHARED_LIBS=OFF).")
+        "BUILD_SHARED_LIBS=ON (shared C++ wrapper) requires AIC_SDK_USE_STATIC=ON (static C SDK). "
+        "To use the shared C SDK, the C++ wrapper must be static (BUILD_SHARED_LIBS=OFF).")
 endif()
 
 # -------- SDK Platform Configuration --------
