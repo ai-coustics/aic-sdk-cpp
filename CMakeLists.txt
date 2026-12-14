@@ -4,9 +4,8 @@ project(aic-sdk-cpp VERSION 0.27.0 LANGUAGES C CXX)
 option(AIC_SDK_ALLOW_DOWNLOAD "Allow C SDK download at configure time" OFF)
 option(AIC_SDK_USE_STATIC "Link against static aic C SDK" ON)
 
-# BUILD_SHARED_LIBS builds the C++ wrapper as a shared library. That is supported with the static
-# C SDK, which is then linked into it. A shared wrapper on top of the shared C SDK is not a useful
-# combination and is not tested, so it is rejected.
+# A shared wrapper (BUILD_SHARED_LIBS) on top of the shared C SDK is not a useful combination and
+# is not tested, so it is rejected.
 if(BUILD_SHARED_LIBS AND NOT AIC_SDK_USE_STATIC)
     message(FATAL_ERROR
         "Building aic-sdk as a shared library (BUILD_SHARED_LIBS=ON) is only supported with the "
