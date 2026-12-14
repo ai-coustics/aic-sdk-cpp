@@ -527,8 +527,8 @@ int main(int argc, char** argv)
         require(license_env && *license_env, "Set AIC_SDK_LICENSE to run this test");
         const std::string license(license_env);
 
-        auto            model     = take(aic::Model::create_from_file(argv[1]), "Model");
-        auto            vad_model = take(aic::Model::create_from_file(argv[2]), "VAD model");
+        const auto      model     = take(aic::Model::create_from_file(argv[1]), "Model");
+        const auto      vad_model = take(aic::Model::create_from_file(argv[2]), "VAD model");
         aic_test::Audio input;
         require(aic_test::load_mono_wav(argv[3], input), "Could not load audio fixture");
 

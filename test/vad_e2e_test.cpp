@@ -158,7 +158,7 @@ int main(int argc, char** argv)
                   << "\n";
         return 1;
     }
-    auto model = model_result.take();
+    const auto model = model_result.take();
     std::cout << "Model: " << model.get_id() << "\n";
 
     // Only dedicated VAD models are accepted; using the file's own sample rate mirrors the

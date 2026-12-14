@@ -52,7 +52,7 @@ int main() {
     const char* license_key = std::getenv("AIC_SDK_LICENSE");
 
     // Load a model (download models at https://artifacts.ai-coustics.io/)
-    auto model = aic::Model::create_from_file("path/to/model.aicmodel").take();
+    const auto model = aic::Model::create_from_file("path/to/model.aicmodel").take();
 
     // Create enhancer with license key
     auto enhancer = aic::Enhancer::create(model, license_key).take();
@@ -123,7 +123,7 @@ if (!result.ok()) {
     // Handle error using result.error
     return 1;
 }
-auto model = result.take();
+const auto model = result.take();
 ```
 
 `Enhancer::process`, `Vad::process`, and `Analyzer::analyze_buffered` return
@@ -175,7 +175,7 @@ auto result = aic::Model::create_from_file("path/to/model.aicmodel");
 if (!result.ok()) {
     // Handle error
 }
-auto model = result.take();
+const auto model = result.take();
 ```
 
 A single `Model` can be reused to create multiple enhancers, VADs, or analyzers, according to the
@@ -185,12 +185,12 @@ first, in any order.
 #### From Memory Buffer
 
 ```cpp
-// Buffer must be 64-byte aligned and remain valid for the model's lifetime
+// Buffer must be 64-byte aligned and outlive the Model and everything created from it
 auto result = aic::Model::create_from_buffer(buffer_ptr, buffer_len);
 if (!result.ok()) {
     // Handle error
 }
-auto model = result.take();
+const auto model = result.take();
 ```
 
 ### Model Information
@@ -307,7 +307,7 @@ Enhancement models are rejected by `Vad::create` with `ErrorCode::ModelTypeUnsup
 
 ```cpp
 // Load a dedicated VAD model
-auto vad_model = aic::Model::create_from_file("path/to/vad_model.aicmodel").take();
+const auto vad_model = aic::Model::create_from_file("path/to/vad_model.aicmodel").take();
 
 // Create the VAD with your license key
 auto vad = aic::Vad::create(vad_model, license_key).take();
@@ -652,7 +652,7 @@ its own process call, and it never modifies the audio. Read its predictions thro
 ```cpp
 namespace aicx = aic::experimental;
 
-auto handover_model = aic::Model::create_from_file("path/to/handover-model.aicmodel").take();
+const auto handover_model = aic::Model::create_from_file("path/to/handover-model.aicmodel").take();
 auto detector = aicx::HandoverDetector::create(handover_model, license_key).take();
 
 auto sample_rate = handover_model.get_optimal_sample_rate();

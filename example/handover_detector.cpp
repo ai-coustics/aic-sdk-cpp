@@ -66,7 +66,7 @@ int main(int argc, char** argv)
                   << "\n";
         return 1;
     }
-    auto model = model_result.take();
+    const auto model = model_result.take();
 
     // Only handover models are accepted. Other model types are rejected with
     // ErrorCode::ModelTypeUnsupported.

@@ -65,7 +65,7 @@ int main(int argc, char** argv)
                   << "\n";
         return 1;
     }
-    auto model = model_result.take();
+    const auto model = model_result.take();
 
     // The enhancer accepts enhancement and bypass models. A VAD or analysis model is rejected
     // with ErrorCode::ModelTypeUnsupported.

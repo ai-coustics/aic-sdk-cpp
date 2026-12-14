@@ -68,7 +68,7 @@ int main(int argc, char** argv)
                   << "\n";
         return 1;
     }
-    auto model = model_result.take();
+    const auto model = model_result.take();
 
     // Only dedicated analysis models are accepted. An enhancement or VAD model is rejected with
     // ErrorCode::ModelTypeUnsupported.

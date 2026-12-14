@@ -96,7 +96,7 @@ int main(int argc, char** argv)
                   << "\n";
         return 1;
     }
-    auto model = model_result.take();
+    const auto model = model_result.take();
 
     auto sample_rate = model.get_optimal_sample_rate();
     auto block_size  = model.get_optimal_block_size(sample_rate);
