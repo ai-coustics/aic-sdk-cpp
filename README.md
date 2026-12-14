@@ -185,7 +185,7 @@ first, in any order.
 #### From Memory Buffer
 
 ```cpp
-// Buffer must be 64-byte aligned and remain valid for the model's lifetime
+// Buffer must be 64-byte aligned and outlive the Model and everything created from it
 auto result = aic::Model::create_from_buffer(buffer_ptr, buffer_len);
 if (!result.ok()) {
     // Handle error
