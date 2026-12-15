@@ -4,6 +4,14 @@ project(aic-sdk-cpp VERSION 0.27.0 LANGUAGES C CXX)
 option(AIC_SDK_ALLOW_DOWNLOAD "Allow C SDK download at configure time" OFF)
 option(AIC_SDK_USE_STATIC "Link against static aic C SDK" ON)
 
+# A shared wrapper (BUILD_SHARED_LIBS) on top of the shared C SDK is not a useful combination and
+# is not tested, so it is rejected.
+if(BUILD_SHARED_LIBS AND NOT AIC_SDK_USE_STATIC)
+    message(FATAL_ERROR
+        "BUILD_SHARED_LIBS=ON (shared C++ wrapper) requires AIC_SDK_USE_STATIC=ON (static C SDK). "
+        "To use the shared C SDK, the C++ wrapper must be static (BUILD_SHARED_LIBS=OFF).")
+endif()
+
 # -------- SDK Platform Configuration --------
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/checksum.txt" AIC_SDK_CHECKSUMS)
 
@@ -163,9 +171,38 @@ if(WIN32 AND NOT AIC_SDK_USE_STATIC AND DEFINED AIC_IMPLIB)
 endif()
 
 # -------- C++ wrapper --------
+# Export every C API function declared in the C SDK headers from a Windows DLL.
+function(windows_export_c_api target include_dir)
+    file(STRINGS "${include_dir}/aic.h" decls REGEX "aic_[a-z0-9_]+\\(")
+    file(STRINGS "${include_dir}/aic_experimental.h" exp_decls REGEX "aic_[a-z0-9_]+\\(")
+    string(REGEX MATCHALL "aic_[a-z0-9_]+\\(" functions "${decls};${exp_decls}")
+    list(REMOVE_DUPLICATES functions)
+    foreach(name ${functions})
+        string(REPLACE "(" "" name "${name}")
+        target_link_options(${target} PRIVATE "/EXPORT:${name}")
+    endforeach()
+endfunction()
+
 add_library(aic-sdk src/aic.cpp src/aic_experimental.cpp)
 
-target_link_libraries(aic-sdk PUBLIC aic_c)
+if(BUILD_SHARED_LIBS)
+    # The static C SDK is linked into the shared wrapper. The inline functions in our headers call
+    # the C API directly, so consumers must get it from the wrapper as well. If the C SDK were also
+    # linked into the consumer, Windows would give the consumer its own copy. So link it privately,
+    # but keep its headers public.
+    target_link_libraries(aic-sdk PRIVATE aic_c)
+    target_include_directories(aic-sdk PUBLIC $<BUILD_INTERFACE:${AIC_C_INCLUDE_DIR}>)
+
+    # On Linux the C API linked into the shared wrapper is exported along with the wrapper's own
+    # symbols. A Windows DLL exports only what it is told to: our own functions, and the C API,
+    # whose names are read from its headers.
+    if(WIN32)
+        set_target_properties(aic-sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+        windows_export_c_api(aic-sdk "${AIC_C_INCLUDE_DIR}")
+    endif()
+else()
+    target_link_libraries(aic-sdk PUBLIC aic_c)
+endif()
 target_include_directories(aic-sdk PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
